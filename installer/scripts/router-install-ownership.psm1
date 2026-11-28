@@ -89,8 +89,10 @@ function Install-RouterOwnedPackage {
         [Parameter(Mandatory)][string]$InstallRoot,
         [Parameter(Mandatory)][string]$ExpectedPackageSha256
     )
-    $package = Get-RouterVerifiedPackage $PackageRoot $ExpectedPackageSha256
+    $package = Get-RouterVerifiedInstallSource $PackageRoot $ExpectedPackageSha256
     $root = Assert-RouterPlainPath $InstallRoot
+    Assert-RouterTrustedExecutor @($root)
+    if (Test-RouterPathsOverlap $package.root $root) { throw 'install_target_overlaps_package' }
     # Never adopt, overwrite or recursively merge any existing destination.
     if (Test-Path -LiteralPath $root) { throw 'Install destination already exists; ownership cannot be adopted' }
     if ($root -match '(?i)(^|[\\/])\.codex([\\/]|$)') { throw 'Codex user directory is never an install destination' }
@@ -142,8 +144,10 @@ function Get-RouterOwnedRemovalPlanCore {
         [string]$OwnershipJson = '',
         [string[]]$MissingOwnedPaths = @()
     )
-    $package = Get-RouterVerifiedPackage $PackageRoot $ExpectedPackageSha256
+    $package = Get-RouterVerifiedInstallSource $PackageRoot $ExpectedPackageSha256
     $root = Assert-RouterPlainPath $InstallRoot
+    Assert-RouterTrustedExecutor @($root)
+    if (Test-RouterPathsOverlap $package.root $root) { throw 'install_target_overlaps_package' }
     if (-not (Test-Path -LiteralPath $root -PathType Container)) { throw 'Installation missing' }
     $actualFiles = @(Get-RouterTreeFiles $root)
     $path = Join-Path $root $script:OwnershipFile
@@ -207,4 +211,7 @@ Export-ModuleMember -Function Install-RouterOwnedPackage, Get-RouterOwnedRemoval
 
 # PR8 adds execution without changing PR7's public read-only contract.
 . (Join-Path $PSScriptRoot 'router-safe-uninstall.ps1')
+# LR15-COMPOSITION: verified install source dispatch. Private helpers only; the
+# public PR7/PR8 contract and export list below are unchanged.
+. (Join-Path $PSScriptRoot 'router-composition-verify.ps1')
 Export-ModuleMember -Function Install-RouterOwnedPackage, Get-RouterOwnedRemovalPlan, Uninstall-RouterOwnedPackage

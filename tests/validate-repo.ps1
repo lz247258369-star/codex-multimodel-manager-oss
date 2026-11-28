@@ -353,6 +353,25 @@ if (Test-Path -LiteralPath $hostReleaseValidator -PathType Leaf) {
 }
 else { Add-Fail "Missing required path: tests/validate-router-host-release.ps1" }
 
+# LR15-COMPOSITION composes real PR6/PR9 artifacts (one real Host publish) and
+# exercises PR7 ownership plus PR8 fail-closed behaviour in isolated roots.
+$compositionValidator = Join-Path $RepositoryRoot "tests/validate-router-release-composition.ps1"
+if (Test-Path -LiteralPath $compositionValidator -PathType Leaf) {
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $compositionOutput = & (Get-Process -Id $PID).Path -NoLogo -NoProfile -File $compositionValidator -RepositoryRoot $RepositoryRoot 2>&1
+        $compositionExit = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previousPreference }
+    foreach ($line in $compositionOutput) {
+        if ([string]$line -match '^COMPOSITION_(SUMMARY|CLAIMS|REPRODUCIBILITY) ') { Write-Host ([string]$line) }
+    }
+    if ($compositionExit -eq 0) { Add-Pass "Router release composition validation passed" }
+    else { Add-Fail "Router release composition validation failed (exit $compositionExit)"; Write-Host ($compositionOutput | Out-String) }
+}
+else { Add-Fail "Missing required path: tests/validate-router-release-composition.ps1" }
+
 # PR10A reuses the existing Release Host build; only an isolated fixture is
 # compiled. Native concurrency is mandatory on the Windows Development Gate.
 $startupValidator = Join-Path $RepositoryRoot "tests/validate-router-host-startup-gate.ps1"

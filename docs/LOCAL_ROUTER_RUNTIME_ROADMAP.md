@@ -547,6 +547,24 @@ identity is refused as a credential leak instead of being accepted because broad
 write happened to be absent. PR10A protections, PR8 fail-closed lease semantics
 and every PR6/PR7/PR9 contract are unchanged.
 
+### LR-15 status — Release composition (implemented)
+
+The composition stage binds an already built PR6 source package and an already
+built PR9 Host release into one package (`release-composition.json`, `source/`,
+`router-host/`) with a deterministic ledger anchored by one **external**
+composition digest. Each component is re-verified by its own unchanged verifier;
+PR6 manifest metadata is additionally bound by an external manifest digest. Both
+components must come from the same clean commit, version and win-x64 runtime
+(D1), and composition/installation is refused off Windows x64 (D3). PR7 gains
+only a private verified-install-source dispatch, so composed files enter the
+unchanged 9-field ownership record only after full verification; its exports are
+unchanged, and the verifier, executor and install target must be disjoint from
+the package (D4). PR8 uninstall stays fail-closed for compositions and still
+receives no stopped lease. Custom `CODEX_HOME` disjointness (D5), the
+installation identity binding, upgrade/rollback and starting a Router Host remain
+outstanding. No code signing or publisher identity is claimed. See
+[Release composition](ROUTER_RELEASE_COMPOSITION.md).
+
 ## Release gates
 
 ### Architecture gate (LR-0)
