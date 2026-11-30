@@ -565,6 +565,19 @@ installation identity binding, upgrade/rollback and starting a Router Host remai
 outstanding. No code signing or publisher identity is claimed. See
 [Release composition](ROUTER_RELEASE_COMPOSITION.md).
 
+### LR-15 status — BIND1 trusted installation identity (implemented)
+
+BIND1 adds a read-only verifier proving that an external InstallationId, the
+exact canonical InstallRoot, the unchanged PR7 ownership record, the external
+composition digest and the installed `router-host/Router.Host.exe` (plus every
+Host file's size, SHA-256 and native Windows file identity) belong to one
+verified composition and installation. Reparse points, hard links, path aliases,
+unregistered Host files and ambiguous or missing identities fail closed. The
+result is explicitly not a stop proof, lease, uninstall or execution authority.
+PR8 still refuses composition uninstall. Process/runtime-directory binding, the
+stopped lease, D5 and Host start/stop remain outstanding. See
+[Install identity verification](ROUTER_INSTALL_IDENTITY.md).
+
 ## Release gates
 
 ### Architecture gate (LR-0)
