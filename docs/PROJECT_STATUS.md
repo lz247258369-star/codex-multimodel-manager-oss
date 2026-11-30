@@ -9,11 +9,12 @@
 | 项 | 值 |
 |---|---|
 | 仓库 | `lz247258369-star/codex-multimodel-manager-oss`（公开，Apache-2.0；历史从一个脱敏导入提交开始，见 [OSS_GENESIS.md](OSS_GENESIS.md)） |
-| 最近核对日期 | 2026-11-26（OSS-M4-3） |
-| 最近核对的 `main` | `2edf8a7d9b43ec2ef4745faf5f9d2d34fdd8d6df`（Merge OSS PR #4） |
-| 该 `main` 的 CI | Development Gate run `45829689872`：event = push，success，`development-gate` 作业 82/82 步骤成功 |
-| 当前阶段 | OSS 迁移与工程基线已完成（OSS-M1 … OSS-M4-2）；OSS-M4-3 协作文档整理进行中 |
-| 下一项排定任务 | Release Composition 迁移（见 §1；开工以项目经理下发的施工任务书为准） |
+| 最近核对日期 | 2026-11-28（LR15-RELEASE-COMPOSITION-OSS-MIGRATION） |
+| 最近核对的 `main` | `abf2e473ee866d5a790c852c6a5aefee9f1fbe80`（Merge OSS PR #5） |
+| 该 `main` 的 CI | Development Gate run `46092619463`：event = push，success，`development-gate` 作业 82/82 步骤成功 |
+| 当前阶段 | OSS 辅助建设阶段已结束（OSS-M1 … OSS-M4-3）；V1 产品主线：Release Composition 迁移进行中 |
+| 当前任务 | LR15-RELEASE-COMPOSITION-OSS-MIGRATION（Draft PR，未进入 `main`） |
+| 下一项排定任务 | BIND1 迁移（见 §1；开工以项目经理下发的施工任务书为准） |
 | 仓库内版本标识 | `manifest.json` = `3.8.0`，`CHANGELOG.md` 最新条目 = 3.8.0（2026-08-23） |
 
 `main` 的最新真实位置永远以 `git fetch origin` 后的 `origin/main` 为准；本表只记录最近一次核对的结果。
@@ -24,10 +25,10 @@
 
 | 顺序 | 任务 | 状态 | 开工条件 |
 |---|---|---|---|
-| — | OSS-M4-3 项目协作规范与开发交接优化（仅文档） | 进行中，Draft PR | 已批准；等待项目经理验收 |
+| — | OSS-M4-3 项目协作规范与开发交接优化（仅文档） | **已完成**：OSS PR #5 → `abf2e47`，`main` CI 46092619463 成功 | — |
 | — | OSS-M4-4 | **暂缓，不施工** | 需项目经理重新批准 |
-| 1 | **Release Composition 迁移**：把私有 Draft #115 的已开发实现（PR6 发布包 + PR9 Host → 统一账本的组合包，PR7 所有权分派）作为普通 PR 重新应用到本仓库 | 下一项；路线已锁定 | 项目经理施工任务书 |
-| 2 | **BIND1 迁移**：安装身份绑定（`InstallationId ↔ InstallRoot ↔ Host ↔ RuntimeDirectory ↔ 进程`），依赖 1 | 排定 | 1 合并后另行下发任务书 |
+| 1 | **Release Composition 迁移**：把私有 Draft #115 的已开发实现（PR6 发布包 + PR9 Host → 统一账本的组合包，PR7 所有权分派）作为普通 PR 重新应用到本仓库 | **进行中**：迁移 Draft PR，等待 CI 与项目经理验收 | 已批准（LR15-RELEASE-COMPOSITION-OSS-MIGRATION） |
+| 2 | **BIND1 迁移**：安装身份绑定（`InstallationId ↔ InstallRoot ↔ Host ↔ RuntimeDirectory ↔ 进程`），依赖 1 | 排定，**尚未迁移、未开始** | 1 合并后另行下发任务书 |
 | 3 | 安装、卸载、升级、回滚及 V1 其他剩余功能（按 MASTER_ROADMAP §4 与真实 Git 逐项确定） | 排定 | 逐项任务书 |
 | 4 | 全功能回归、安全验收、真实环境验证、V1 发布审批 | 排定 | 老板审批 |
 
@@ -48,6 +49,7 @@
 | OSS-M4-1 | OSS PR #2 → `d3648a3` | `tools/oss-workflow/`：分级验证与收据、LR-14 登记候选、身份隐私门、证据报告 |
 | OSS-M4-2 | OSS PR #3 → `8ec8ce9` | Development Gate 增加提交身份隐私、模型候选准入、工作流工具测试；每周 Mirror Drift 工作流 |
 | OSS-M4-2-HOTFIX1 / HOTFIX2 | OSS PR #4 → `2edf8a7` | Host 测试固定价格时钟、Host 测试清理与停止结果判定；Router 运行态状态文件原子替换：控制器改为共享读取，写入端对 Windows 错误 32 / 1175 做有界重试（共 3 次、175 ms） |
+| OSS-M4-3 | OSS PR #5 → `abf2e47` | 协作规范、权威文档分工、项目状态与交接（仅文档）；OSS 辅助建设阶段结束 |
 
 ## 3. 模块完成情况
 
@@ -115,7 +117,7 @@
 | PR9 Router Host win-x64 发布包 | ✅（独立组件，**禁止直接安装**） | #101 |
 | PR10A Windows Host 启动协调门 | ✅ | #102 |
 | PR10B Host 生命周期控制器（Status / Start / Stop） | ✅ | #103；OSS PR #4 修复运行态状态文件替换竞态 |
-| **Release Composition**（PR6 包 + PR9 Host 统一账本、PR7 所有权分派） | 🟡 | 私有 Draft #115；作者信息已去除的实现补丁由维护者在仓库外保存，**尚未迁移** |
+| **Release Composition**（PR6 包 + PR9 Host 统一账本、PR7 所有权分派） | 🟡 迁移中 | 私有 Draft #115 的实现提交以作者信息已去除的补丁重新应用，在本仓库的迁移 Draft PR 中，**尚未进入 `main`**；`docs/ROUTER_RELEASE_COMPOSITION.md` |
 | **BIND1** 安装身份绑定与 PR8 stopped lease 的前提 | 🟡 | 私有仓库中基于 #115 的实现；**尚未迁移**；`docs/ROUTER_HOST_LIFECYCLE.md` §BLOCKED 1 |
 | 升级 / 回滚演练 | ⬜ | 路线图 LR-15 Definition of Done |
 | 代码签名、第三方证明、跨机器可复现构建 | ⬜ | 路线图 PR6 小节 |
@@ -146,7 +148,7 @@
 
 | 对象 | 内容 | 判断 |
 |---|---|---|
-| 私有 Draft #115 | Release Composition | 路线 §1 第 1 项；迁移方式见 MASTER_ROADMAP §4.3 |
+| 私有 Draft #115 | Release Composition | 路线 §1 第 1 项；迁移 Draft PR 进行中（MASTER_ROADMAP §4.3） |
 | 私有 BIND1 实现 | 安装身份绑定 | 路线 §1 第 2 项 |
 | 私有 Draft #111、#112、#113、#114 | HS-1C 错误码 HTTP 映射；SSE 在首个终止事件结束；V1-13 额度切换状态与历史（Router / V4） | **未列入已锁定路线**；是否迁移、何时迁移由项目经理 / 老板决定 |
 | 私有 Draft #67、#88、#93 | OpenCodex 原生选择器；HS-1C 旧分支（已由 #108 取代）；PR5 旧版（已由 #97 取代） | 不迁移，除非老板另行批准 |
@@ -199,6 +201,7 @@
 | R-4 | `installer/scripts/router-lifecycle.ps1` 中两处范围外的 `File.ReadAllBytes` 读取（不共享 Delete） | 未处理 |
 | R-5 | 本机遗留的测试沙箱目录与基线工作树 | 只在本机，未经老板授权不得删除 |
 | R-6 | GitHub runner 镜像版本漂移的长期监测 | **没有监测**。注意：已实现的 Weekly Mirror Drift（`.github/workflows/mirror-drift.yml`）检查的是仓库内 installer / Skill 镜像文件的一致性，**不是** runner 镜像版本漂移监控，两者不得混淆 |
+| R-7 | `tests/validate-local-router-v4-ui.ps1` 偶发失败：OSS PR #5 的 Development Gate run `45910334640` 第 1 次（job `140216892247`）在同一个“配置 generation 冲突”场景中失败 2 项（“Exactly one PUT was sent for the conflicting mutation”“Fake Control Plane reported the generation conflict”），364/2；该 PR 只改文档。按批准重跑一次（第 2 次，job `140807556994`）后 366/366 | **根因未确认，未修复**；不得宣称已修复。来源：OSS-M4-3（登记于 LR15-RELEASE-COMPOSITION-OSS-MIGRATION 的状态同步） |
 
 ## 7. 更新规则
 

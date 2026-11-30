@@ -1278,6 +1278,34 @@ $script:RegisteredSlices = @(
             "docs/README.md" = "## Authoritative project documents"
         }
     }
+    # LR15-COMPOSITION-OSS-MIGRATION: Release Composition migrated from the private Draft PR #115 implementation commit
+    # (author-free patch, no private registration reused) plus the PROJECT_STATUS sync. BIND1 is not part of this slice.
+    [pscustomobject]@{
+        Name      = "LR15-COMPOSITION-OSS-MIGRATION"
+        Base      = "abf2e473ee866d5a790c852c6a5aefee9f1fbe80"
+        Tip       = "789026672e5dece1d549ee56164e373bf5506066"
+        Artifacts = @(
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md",
+            "docs/PROJECT_STATUS.md",
+            "docs/ROUTER_RELEASE_COMPOSITION.md",
+            "installer/scripts/build-router-release-composition.ps1",
+            "installer/scripts/router-composition-verify.ps1",
+            "installer/scripts/router-install-ownership.psm1",
+            "installer/scripts/router-release-composition.psm1",
+            "tests/validate-repo.ps1",
+            "tests/validate-router-release-composition.ps1")
+        Markers   = @{
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md" = "The composition stage binds an already built PR6 source package and an already"
+            "docs/PROJECT_STATUS.md" = "LR15-RELEASE-COMPOSITION-OSS-MIGRATION"
+            "docs/ROUTER_RELEASE_COMPOSITION.md" = "**Release Composition Ledger v1.**"
+            "installer/scripts/build-router-release-composition.ps1" = "# LR15-COMPOSITION: release composition CLI."
+            "installer/scripts/router-composition-verify.ps1" = "function Get-RouterVerifiedComposition {"
+            "installer/scripts/router-install-ownership.psm1" = "install_target_overlaps_package"
+            "installer/scripts/router-release-composition.psm1" = "function New-RouterReleaseComposition {"
+            "tests/validate-repo.ps1" = "Router release composition validation passed"
+            "tests/validate-router-release-composition.ps1" = "Router release composition validation PASSED"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
