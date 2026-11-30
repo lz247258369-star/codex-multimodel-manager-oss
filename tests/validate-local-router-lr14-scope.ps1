@@ -1306,6 +1306,28 @@ $script:RegisteredSlices = @(
             "tests/validate-router-release-composition.ps1" = "Router release composition validation PASSED"
         }
     }
+    # LR15-BIND1-OSS-MIGRATION: read-only trusted installation identity (BIND1) migrated from its private implementation commit
+    # (author-free patch, no private registration reused) plus the PROJECT_STATUS sync. No stopped lease or uninstall integration.
+    [pscustomobject]@{
+        Name      = "LR15-BIND1-OSS-MIGRATION"
+        Base      = "7f16627bfe9aa74aeef719910368e7490b349ddc"
+        Tip       = "57408e8aef5fdb5e05fbe133c044eb9b64042947"
+        Artifacts = @(
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md",
+            "docs/PROJECT_STATUS.md",
+            "docs/ROUTER_INSTALL_IDENTITY.md",
+            "installer/scripts/router-install-identity.psm1",
+            "tests/validate-repo.ps1",
+            "tests/validate-router-install-identity.ps1")
+        Markers   = @{
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md" = "BIND1 adds a read-only verifier proving that an external InstallationId, the"
+            "docs/PROJECT_STATUS.md" = "LR15-BIND1-OSS-MIGRATION"
+            "docs/ROUTER_INSTALL_IDENTITY.md" = "**Install Identity Verification v1.**"
+            "installer/scripts/router-install-identity.psm1" = "function Get-RouterVerifiedInstallIdentity {"
+            "tests/validate-repo.ps1" = "Router install identity validation passed"
+            "tests/validate-router-install-identity.ps1" = "Router install identity validation PASSED"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
