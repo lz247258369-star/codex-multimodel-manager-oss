@@ -31,7 +31,15 @@ param(
 
     [Parameter(Mandatory = $false)][int]$GateTimeoutMs = 20000,
 
-    [Parameter(Mandatory = $false)][string]$GatePath = "/v1/router/control-plane/status"
+    [Parameter(Mandatory = $false)][string]$GatePath = "/v1/router/control-plane/status",
+
+    # R-7: shared in-process lock (System.Threading.SemaphoreSlim) that the
+    # owning test also takes while it reads the state file. Every request
+    # rewrites that file - including the read refresh V4 starts after a 409 -
+    # so an unsynchronised reader could observe a missing or torn document.
+    [Parameter(Mandatory = $false)][object]$StateLock = $null,
+
+    [Parameter(Mandatory = $false)][int]$StateLockTimeoutMs = 10000
 )
 
 # LR-14 V4 test double for the LR-14P Control Plane. It speaks the real
@@ -64,6 +72,7 @@ $gateUsed = $false
 $gateReleased = $false
 $gateTimedOut = $false
 $gatePathSeen = ""
+$stateWriteFailures = 0
 $mutationAttempts = New-Object System.Collections.Generic.List[object]
 $seenPaths = New-Object System.Collections.Generic.List[string]
 
@@ -87,12 +96,33 @@ function Save-FakeControlPlaneState {
         gate_released = $gateReleased
         gate_timed_out = $gateTimedOut
         gate_path_seen = $gatePathSeen
+        state_write_failures = $stateWriteFailures
         mutation_attempts = @($mutationAttempts.ToArray())
         seen_paths = @($seenPaths.ToArray())
     }
+    $json = $state | ConvertTo-Json -Depth 8 -Compress
     $temp = $StateFilePath + ".tmp"
-    ($state | ConvertTo-Json -Depth 8 -Compress) | Set-Content -LiteralPath $temp -Encoding UTF8
-    Move-Item -LiteralPath $temp -Destination $StateFilePath -Force
+    # The replace runs under the shared lock and uses a single rename with
+    # overwrite, so the state file is never absent. Move-Item -Force could
+    # delete the old file first, which left a window with no state file.
+    # A write that cannot finish is counted and rethrown; the request then
+    # fails visibly instead of the test reading an incomplete state.
+    $locked = $false
+    try {
+        if ($null -ne $StateLock) {
+            $locked = [bool]$StateLock.Wait($StateLockTimeoutMs)
+            if (-not $locked) { throw "FAKE_STATE_WRITE_LOCK_TIMEOUT" }
+        }
+        [System.IO.File]::WriteAllText($temp, $json, [System.Text.UTF8Encoding]::new($false))
+        [System.IO.File]::Move($temp, $StateFilePath, $true)
+    }
+    catch {
+        $script:stateWriteFailures++
+        throw
+    }
+    finally {
+        if ($locked) { [void]$StateLock.Release() }
+    }
 }
 
 function Get-FixtureText([string]$Name) {

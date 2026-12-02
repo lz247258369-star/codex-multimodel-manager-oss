@@ -324,10 +324,13 @@ function Start-FakeControlPlane {
         [Parameter(Mandatory = $false)][object]$RequestEnteredGate = $null,
         [Parameter(Mandatory = $false)][object]$ResponseReleaseGate = $null,
         [Parameter(Mandatory = $false)][int]$GateTimeoutMs = 20000,
-        [Parameter(Mandatory = $false)][string]$GatePath = "/v1/router/control-plane/status"
+        [Parameter(Mandatory = $false)][string]$GatePath = "/v1/router/control-plane/status",
+        [Parameter(Mandatory = $false)][int]$StateLockTimeoutMs = 0
     )
     $portFile = Join-Path $tempRoot ("fake-port-" + [guid]::NewGuid().ToString("N") + ".txt")
     $stateFile = Join-Path $tempRoot ("fake-state-" + [guid]::NewGuid().ToString("N") + ".json")
+    # R-7: the test and the fake server share one lock around the state file.
+    $stateLock = [System.Threading.SemaphoreSlim]::new(1, 1)
     $runspace = [runspacefactory]::CreateRunspace()
     $runspace.Open()
     # Parameters are bound by name: a switch parameter cannot be bound
@@ -344,6 +347,8 @@ function Start-FakeControlPlane {
     [void]$ps.AddParameter("ConflictFilePath", $ConflictFile)
     [void]$ps.AddParameter("DelayMs", $DelayMs)
     [void]$ps.AddParameter("LifetimeSeconds", 180)
+    [void]$ps.AddParameter("StateLock", $stateLock)
+    if ($StateLockTimeoutMs -gt 0) { [void]$ps.AddParameter("StateLockTimeoutMs", $StateLockTimeoutMs) }
     if ($FailStatus) { [void]$ps.AddParameter("FailStatus", $true) }
     if ($null -ne $RequestEnteredGate) { [void]$ps.AddParameter("RequestEnteredGate", $RequestEnteredGate) }
     if ($null -ne $ResponseReleaseGate) { [void]$ps.AddParameter("ResponseReleaseGate", $ResponseReleaseGate) }
@@ -361,6 +366,12 @@ function Start-FakeControlPlane {
     if (Test-Path -LiteralPath $portFile -PathType Leaf) {
         $port = [int]((Read-Utf8Text $portFile).Trim())
     }
+    # The fixture publishes the port before its first state document. Wait for
+    # that document (an event, not a fixed sleep) so that every later
+    # Read-FakeState call is a real observation.
+    while ([DateTime]::UtcNow -lt $deadline -and -not (Test-Path -LiteralPath $stateFile -PathType Leaf)) {
+        Start-Sleep -Milliseconds 50
+    }
 
     $server = [pscustomobject]@{
         Runspace = $runspace
@@ -369,19 +380,41 @@ function Start-FakeControlPlane {
         Port = $port
         PortFile = $portFile
         StateFile = $stateFile
+        StateLock = $stateLock
     }
     $servers.Add($server) | Out-Null
     return $server
 }
 
-function Read-FakeState($Server) {
-    if (-not (Test-Path -LiteralPath $Server.StateFile -PathType Leaf)) { return $null }
+# R-7: the fake server rewrites its state file on every request, including the
+# read refresh V4 starts right after a 409. Reads take the same lock as the
+# server writes. A state that cannot be read is a hard failure with a fixed
+# code; it is never returned as $null, which would make every counter 0 and
+# turn assertions into false FAILs, or into vacuous PASSes.
+function Read-FakeState($Server, [int]$LockTimeoutMs = 10000) {
+    $lock = $Server.StateLock
+    if ($null -eq $lock) { throw "FAKE_STATE_LOCK_MISSING: the fake server state has no shared lock" }
+    if (-not $lock.Wait($LockTimeoutMs)) { throw "FAKE_STATE_LOCK_TIMEOUT: the fake server state lock was not acquired within $LockTimeoutMs ms" }
     try {
-        return (Read-Utf8Text $Server.StateFile | ConvertFrom-Json)
+        if (-not (Test-Path -LiteralPath $Server.StateFile -PathType Leaf)) { throw "FAKE_STATE_MISSING: the fake server state file does not exist" }
+        try { $state = Read-Utf8Text $Server.StateFile | ConvertFrom-Json }
+        catch { throw "FAKE_STATE_UNREADABLE: $($_.Exception.Message)" }
+        if ($null -eq $state) { throw "FAKE_STATE_UNREADABLE: empty state document" }
+        return $state
     }
-    catch {
-        return $null
+    finally {
+        [void]$lock.Release()
     }
+}
+
+# Predicates shared by the 409 block and the R-7 regression, so the
+# regression exercises exactly the checks the main flow asserts.
+function Test-ExactlyOneConflictPut($State, [int]$PutCountBefore) {
+    return ($null -ne $State -and [int]$State.policy_put_count -eq ($PutCountBefore + 1))
+}
+
+function Test-ConflictReported($State) {
+    return ($null -ne $State -and [int]$State.conflict_count -ge 1)
 }
 
 # Deterministic non-blocking predicate. The refresh contract holds only when the
@@ -818,13 +851,13 @@ try {
         })
     Wait-RouterV4Mutation
     $conflictState = Read-FakeState $server
-    Assert-True ([int]$conflictState.policy_put_count -eq ($putCountBefore + 1)) "Exactly one PUT was sent for the conflicting mutation"
-    Assert-True ([int]$conflictState.conflict_count -ge 1) "Fake Control Plane reported the generation conflict"
+    Assert-True (Test-ExactlyOneConflictPut $conflictState $putCountBefore) "Exactly one PUT was sent for the conflicting mutation"
+    Assert-True (Test-ConflictReported $conflictState) "Fake Control Plane reported the generation conflict"
     Assert-True ($script:RouterV4MutationStatusText -eq "配置已被其他操作更新，请刷新后重试。") "Conflict renders the fixed conflict message"
     Assert-True ($script:RouterV4ShownErrorCodes -contains "GENERATION_CONFLICT") "Conflict surfaces the fixed allowlisted UI code"
     Start-Sleep -Milliseconds 900
     $retryState = Read-FakeState $server
-    Assert-True ([int]$retryState.policy_put_count -eq ($putCountBefore + 1)) "No automatic mutation retry after a 409"
+    Assert-True (Test-ExactlyOneConflictPut $retryState $putCountBefore) "No automatic mutation retry after a 409"
     Assert-True ([int]$retryState.read_count -gt [int]$conflictState.read_count -or $script:RouterV4BackgroundInFlight) "A read refresh is triggered after the conflict"
     Wait-RouterV4BackgroundRefresh
 
@@ -1030,6 +1063,130 @@ try {
     Assert-True (-not [bool]$gapSnapshot.MeteringAvailable) "Metering availability comes from the contract"
     Assert-Contains $RouterUsageText.Text "控制面未提供" "Metering unavailable is rendered from the contract"
     Assert-Contains $RouterRecentText.Text "控制面未提供" "Recent unavailable is rendered from the contract"
+
+    # --- R-7 regression: reliable fake Control Plane state observation -------
+    # Root cause (CI 45910334640 / 46887570796): Read-FakeState raced the
+    # server's state rewrite caused by the post-409 read refresh, and an
+    # unreadable file came back as $null, i.e. every counter read as 0.
+    Assert-True ([int](Read-FakeState $server).state_write_failures -eq 0) "R-7: the main Fake Control Plane completed every state write (state_write_failures = 0)"
+
+    function Invoke-R7Request([int]$Port, [string]$Method, [string]$Path, [string]$Body = "") {
+        $client = [System.Net.Http.HttpClient]::new()
+        $client.Timeout = [TimeSpan]::FromSeconds(10)
+        try {
+            $client.DefaultRequestHeaders.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new("Bearer", $fakeToken)
+            $message = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::new($Method), "http://127.0.0.1:$Port$Path")
+            if ($Body) { $message.Content = [System.Net.Http.StringContent]::new($Body, [System.Text.Encoding]::UTF8, "application/json") }
+            $response = $client.SendAsync($message).GetAwaiter().GetResult()
+            try { return [int]$response.StatusCode } finally { $response.Dispose() }
+        }
+        catch { return -1 }
+        finally { $client.Dispose() }
+    }
+    function Get-R7ErrorCode([scriptblock]$Action) {
+        try { $null = & $Action; return "NO_ERROR" }
+        catch { return ([string]$_.Exception.Message -split ":")[0] }
+    }
+    $r7PolicyBody = { param([string]$Generation) ([ordered]@{ expected_generation = $Generation; retry = [ordered]@{ schema_version = 1; max_attempts = 2 } } | ConvertTo-Json -Compress) }
+
+    # 1. Concurrent observation: real control reads rewrite the state file while
+    #    the test keeps reading it. Every read must be a complete document.
+    $r7Server = Start-FakeControlPlane -FixtureDirectory $tempFixtureDir -ExpectedToken $fakeToken
+    $r7Initial = Read-FakeState $r7Server
+    $r7LoadCount = 120
+    $r7LoadRunspace = [runspacefactory]::CreateRunspace()
+    $r7LoadRunspace.Open()
+    $r7Load = [powershell]::Create()
+    $r7Load.Runspace = $r7LoadRunspace
+    [void]$r7Load.AddScript({
+            param([int]$Port, [string]$Token, [int]$Count)
+            $codes = New-Object System.Collections.Generic.List[int]
+            $client = [System.Net.Http.HttpClient]::new()
+            $client.Timeout = [TimeSpan]::FromSeconds(10)
+            $client.DefaultRequestHeaders.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new("Bearer", $Token)
+            try {
+                for ($i = 0; $i -lt $Count; $i++) {
+                    try {
+                        $response = $client.GetAsync("http://127.0.0.1:$Port/v1/router/control-plane/status").GetAwaiter().GetResult()
+                        $codes.Add([int]$response.StatusCode); $response.Dispose()
+                    }
+                    catch { $codes.Add(-1) }
+                }
+            }
+            finally { $client.Dispose() }
+            return , $codes.ToArray()
+        }).AddArgument($r7Server.Port).AddArgument($fakeToken).AddArgument($r7LoadCount)
+    $r7LoadHandle = $r7Load.BeginInvoke()
+    $r7Overlapped = 0; $r7Incomplete = 0; $r7Errors = New-Object System.Collections.Generic.List[string]
+    $r7LastReadCount = [int]$r7Initial.read_count; $r7Backwards = 0
+    $r7Deadline = [DateTime]::UtcNow.AddSeconds(60)
+    while (-not $r7LoadHandle.IsCompleted -and [DateTime]::UtcNow -lt $r7Deadline) {
+        try {
+            $observed = Read-FakeState $r7Server
+            $r7Overlapped++
+            if ([string]$observed.generation -notmatch '^[0-9a-f]{64}$' -or $null -eq $observed.PSObject.Properties["policy_put_count"]) { $r7Incomplete++ }
+            if ([int]$observed.read_count -lt $r7LastReadCount) { $r7Backwards++ }
+            $r7LastReadCount = [int]$observed.read_count
+        }
+        catch { $r7Errors.Add(([string]$_.Exception.Message -split ":")[0]) }
+    }
+    $r7LoadCodes = @()
+    try { $r7LoadCodes = @($r7Load.EndInvoke($r7LoadHandle) | ForEach-Object { $_ }) }
+    finally { $r7Load.Dispose(); $r7LoadRunspace.Dispose() }
+    $r7Final = Read-FakeState $r7Server
+    Assert-True ($r7Overlapped -ge 10) "R-7: state reads really overlapped the server's concurrent rewrites ($r7Overlapped reads during the load)"
+    Assert-True ($r7Errors.Count -eq 0 -and $r7Incomplete -eq 0) "R-7: every concurrent state read returned a complete document (errors $($r7Errors.Count), incomplete $r7Incomplete)"
+    Assert-True ($r7Backwards -eq 0) "R-7: observed counters never go backwards under concurrent rewrites"
+    Assert-True (@($r7LoadCodes).Count -eq $r7LoadCount -and @($r7LoadCodes | Where-Object { $_ -ne 200 }).Count -eq 0) "R-7: every concurrent control read was answered 200 (no request lost to a state write)"
+    Assert-True ([int]$r7Final.read_count -eq ([int]$r7Initial.read_count + $r7LoadCount) -and [int]$r7Final.state_write_failures -eq 0) "R-7: the final state counts every concurrent read and no state write failed"
+
+    # 2. A mutation the server ACCEPTED (no 409) must still fail the conflict check.
+    $r7Before = Read-FakeState $r7Server
+    $r7AcceptCode = Invoke-R7Request $r7Server.Port "PUT" "/v1/router/control-plane/policy" (& $r7PolicyBody ([string]$r7Before.generation))
+    $r7Accepted = Read-FakeState $r7Server
+    Assert-True ($r7AcceptCode -eq 200 -and (Test-ExactlyOneConflictPut $r7Accepted ([int]$r7Before.policy_put_count))) "R-7 NEGATIVE setup: one real PUT with the current generation was accepted (HTTP 200)"
+    Assert-True (-not (Test-ConflictReported $r7Accepted)) "R-7 NEGATIVE: a missing real conflict still FAILS the generation-conflict check"
+
+    # 3. A real duplicate PUT must still fail the exactly-one-PUT check.
+    $r7DupBefore = Read-FakeState $r7Server
+    $r7Stale = "0" * 64
+    $r7DupCodes = @(
+        (Invoke-R7Request $r7Server.Port "PUT" "/v1/router/control-plane/policy" (& $r7PolicyBody $r7Stale)),
+        (Invoke-R7Request $r7Server.Port "PUT" "/v1/router/control-plane/policy" (& $r7PolicyBody $r7Stale)))
+    $r7Dup = Read-FakeState $r7Server
+    Assert-True (($r7DupCodes -join ",") -eq "409,409" -and [int]$r7Dup.policy_put_count -eq ([int]$r7DupBefore.policy_put_count + 2) -and (Test-ConflictReported $r7Dup)) "R-7 NEGATIVE setup: two real conflicting PUTs reached the server (409, 409)"
+    Assert-True (-not (Test-ExactlyOneConflictPut $r7Dup ([int]$r7DupBefore.policy_put_count))) "R-7 NEGATIVE: a real duplicate PUT still FAILS the exactly-one-PUT check"
+
+    # 4. A state that cannot be read fails explicitly with a fixed code.
+    $r7Scratch = Join-Path $tempRoot ("r7-" + [guid]::NewGuid().ToString("N"))
+    $null = New-Item -ItemType Directory -Path $r7Scratch
+    Set-Content -LiteralPath (Join-Path $r7Scratch "torn.json") -Value '{"generation":"11' -NoNewline -Encoding UTF8
+    $r7Lock = [System.Threading.SemaphoreSlim]::new(1, 1)
+    try {
+        Assert-True ((Get-R7ErrorCode { Read-FakeState ([pscustomobject]@{ StateFile = (Join-Path $r7Scratch "absent.json"); StateLock = $r7Lock }) }) -eq "FAKE_STATE_MISSING") "R-7: a missing state file is an explicit FAKE_STATE_MISSING failure, never a null state"
+        Assert-True ((Get-R7ErrorCode { Read-FakeState ([pscustomobject]@{ StateFile = (Join-Path $r7Scratch "torn.json"); StateLock = $r7Lock }) }) -eq "FAKE_STATE_UNREADABLE") "R-7: an unparsable state file is an explicit FAKE_STATE_UNREADABLE failure"
+        Assert-True ((Get-R7ErrorCode { Read-FakeState ([pscustomobject]@{ StateFile = $r7Server.StateFile }) }) -eq "FAKE_STATE_LOCK_MISSING") "R-7: an unsynchronised state read is refused (FAKE_STATE_LOCK_MISSING)"
+        Assert-True ($r7Server.StateLock.Wait(5000)) "R-7 setup: the test holds the server state lock"
+        try { $r7HeldCode = Get-R7ErrorCode { Read-FakeState $r7Server -LockTimeoutMs 200 } }
+        finally { [void]$r7Server.StateLock.Release() }
+        Assert-True ($r7HeldCode -eq "FAKE_STATE_LOCK_TIMEOUT") "R-7: a state that stays locked is an explicit FAKE_STATE_LOCK_TIMEOUT failure"
+    }
+    finally { $r7Lock.Dispose() }
+
+    # 5. A state write the server cannot finish is counted, not lost silently.
+    $r7WriteServer = Start-FakeControlPlane -FixtureDirectory $tempFixtureDir -ExpectedToken $fakeToken -StateLockTimeoutMs 200
+    Assert-True ($r7WriteServer.StateLock.Wait(5000)) "R-7 setup: the test holds the write-test server state lock"
+    try { $r7BlockedCode = Invoke-R7Request $r7WriteServer.Port "GET" "/v1/router/control-plane/status" }
+    finally { [void]$r7WriteServer.StateLock.Release() }
+    $r7AfterCode = Invoke-R7Request $r7WriteServer.Port "GET" "/v1/router/control-plane/status"
+    $r7WriteState = Read-FakeState $r7WriteServer
+    Assert-True ($r7BlockedCode -ne 200) "R-7 NEGATIVE: a request whose state write could not complete is not answered as success (code $r7BlockedCode)"
+    # The HTTP client may resend a request whose connection closed without a
+    # response, so the blocked call can reach the server more than once. Every
+    # one of those attempts must be counted: all reads except the final
+    # successful one are write failures.
+    $r7Failures = [int]$r7WriteState.state_write_failures
+    Assert-True ($r7AfterCode -eq 200 -and $r7Failures -ge 1 -and $r7Failures -eq ([int]$r7WriteState.read_count - 1)) "R-7 NEGATIVE: every unfinished state write is reported (state_write_failures $r7Failures = failed attempts $([int]$r7WriteState.read_count - 1))"
 }
 catch {
     Fail "LR-14 runtime validation failed: $($_.Exception.Message)"
@@ -1042,6 +1199,7 @@ finally {
         catch { }
         try { if ($null -ne $server.PowerShell) { $server.PowerShell.Dispose() } } catch { }
         try { if ($null -ne $server.Runspace) { $server.Runspace.Dispose() } } catch { }
+        try { if ($null -ne $server.StateLock) { $server.StateLock.Dispose() } } catch { }
         try { Remove-Item -LiteralPath $server.PortFile -Force -ErrorAction SilentlyContinue } catch { }
         try { Remove-Item -LiteralPath $server.StateFile -Force -ErrorAction SilentlyContinue } catch { }
     }
