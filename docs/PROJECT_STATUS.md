@@ -9,12 +9,12 @@
 | 项 | 值 |
 |---|---|
 | 仓库 | `lz247258369-star/codex-multimodel-manager-oss`（公开，Apache-2.0；历史从一个脱敏导入提交开始，见 [OSS_GENESIS.md](OSS_GENESIS.md)） |
-| 最近核对日期 | 2026-11-28（LR15-RELEASE-COMPOSITION-OSS-MIGRATION） |
-| 最近核对的 `main` | `abf2e473ee866d5a790c852c6a5aefee9f1fbe80`（Merge OSS PR #5） |
-| 该 `main` 的 CI | Development Gate run `46092619463`：event = push，success，`development-gate` 作业 82/82 步骤成功 |
-| 当前阶段 | OSS 辅助建设阶段已结束（OSS-M1 … OSS-M4-3）；V1 产品主线：Release Composition 迁移进行中 |
-| 当前任务 | LR15-RELEASE-COMPOSITION-OSS-MIGRATION（Draft PR，未进入 `main`） |
-| 下一项排定任务 | BIND1 迁移（见 §1；开工以项目经理下发的施工任务书为准） |
+| 最近核对日期 | 2026-11-29（LR15-BIND1-OSS-MIGRATION） |
+| 最近核对的 `main` | `7f16627bfe9aa74aeef719910368e7490b349ddc`（Merge OSS PR #6） |
+| 该 `main` 的 CI | Development Gate run `46332577247`：event = push，success，`development-gate` 作业（job `141565548278`）82/82 步骤成功 |
+| 当前阶段 | OSS 辅助建设阶段已结束（OSS-M1 … OSS-M4-3）；V1 产品主线：Release Composition 已完成，BIND1 迁移进行中 |
+| 当前任务 | LR15-BIND1-OSS-MIGRATION（Draft PR，未进入 `main`） |
+| 下一项排定任务 | §1 第 3 项（安装、卸载、升级、回滚及 V1 其他剩余功能；开工以项目经理下发的施工任务书为准） |
 | 仓库内版本标识 | `manifest.json` = `3.8.0`，`CHANGELOG.md` 最新条目 = 3.8.0（2026-08-23） |
 
 `main` 的最新真实位置永远以 `git fetch origin` 后的 `origin/main` 为准；本表只记录最近一次核对的结果。
@@ -27,8 +27,8 @@
 |---|---|---|---|
 | — | OSS-M4-3 项目协作规范与开发交接优化（仅文档） | **已完成**：OSS PR #5 → `abf2e47`，`main` CI 46092619463 成功 | — |
 | — | OSS-M4-4 | **暂缓，不施工** | 需项目经理重新批准 |
-| 1 | **Release Composition 迁移**：把私有 Draft #115 的已开发实现（PR6 发布包 + PR9 Host → 统一账本的组合包，PR7 所有权分派）作为普通 PR 重新应用到本仓库 | **进行中**：迁移 Draft PR，等待 CI 与项目经理验收 | 已批准（LR15-RELEASE-COMPOSITION-OSS-MIGRATION） |
-| 2 | **BIND1 迁移**：安装身份绑定（`InstallationId ↔ InstallRoot ↔ Host ↔ RuntimeDirectory ↔ 进程`），依赖 1 | 排定，**尚未迁移、未开始** | 1 合并后另行下发任务书 |
+| 1 | **Release Composition 迁移**：把私有 Draft #115 的已开发实现（PR6 发布包 + PR9 Host → 统一账本的组合包，PR7 所有权分派）作为普通 PR 重新应用到本仓库 | **已完成**：OSS PR #6 → `7f16627`，`main` CI 46332577247 成功 | — |
+| 2 | **BIND1 迁移**：只读的可信安装身份验证（`InstallationId ↔ InstallRoot ↔ PR7 所有权记录 ↔ 组合包外部摘要 ↔ 已安装 Router.Host.exe` 及其 Windows 文件身份），依赖 1。`RuntimeDirectory ↔ Host 进程身份`绑定不在其中，仍未实现 | **进行中**：迁移 Draft PR，等待 CI 与项目经理验收，**未进入 `main`** | 已批准（LR15-BIND1-OSS-MIGRATION） |
 | 3 | 安装、卸载、升级、回滚及 V1 其他剩余功能（按 MASTER_ROADMAP §4 与真实 Git 逐项确定） | 排定 | 逐项任务书 |
 | 4 | 全功能回归、安全验收、真实环境验证、V1 发布审批 | 排定 | 老板审批 |
 
@@ -50,6 +50,7 @@
 | OSS-M4-2 | OSS PR #3 → `8ec8ce9` | Development Gate 增加提交身份隐私、模型候选准入、工作流工具测试；每周 Mirror Drift 工作流 |
 | OSS-M4-2-HOTFIX1 / HOTFIX2 | OSS PR #4 → `2edf8a7` | Host 测试固定价格时钟、Host 测试清理与停止结果判定；Router 运行态状态文件原子替换：控制器改为共享读取，写入端对 Windows 错误 32 / 1175 做有界重试（共 3 次、175 ms） |
 | OSS-M4-3 | OSS PR #5 → `abf2e47` | 协作规范、权威文档分工、项目状态与交接（仅文档）；OSS 辅助建设阶段结束 |
+| LR15-RELEASE-COMPOSITION-OSS-MIGRATION | OSS PR #6 → `7f16627` | 私有 Draft #115 的实现以作者信息已去除的补丁重新应用：PR6 发布包 + PR9 Host 组合为统一账本，PR7 所有权分派；组合包的 PR8 卸载失败关闭 |
 
 ## 3. 模块完成情况
 
@@ -113,12 +114,14 @@
 | PR2–PR5（bootstrap + DeepSeek、能力诊断、apply_patch 兼容桥、Desktop namespace 识别） | ✅ | #90、#91、#92、#97 |
 | PR6 可验证发布包与来源证明 | ✅ | #98 |
 | PR7 安装所有权清单与卸载计划 | ✅ | #99 |
-| PR8 安全卸载执行器 | ✅（代码）/ **生产上不可执行**：缺少 stopped lease | #100 |
+| PR8 安全卸载执行器 | ✅（代码）/ **生产上不可执行**：缺少 stopped lease；对组合包失败关闭 | #100 |
 | PR9 Router Host win-x64 发布包 | ✅（独立组件，**禁止直接安装**） | #101 |
 | PR10A Windows Host 启动协调门 | ✅ | #102 |
 | PR10B Host 生命周期控制器（Status / Start / Stop） | ✅ | #103；OSS PR #4 修复运行态状态文件替换竞态 |
-| **Release Composition**（PR6 包 + PR9 Host 统一账本、PR7 所有权分派） | 🟡 迁移中 | 私有 Draft #115 的实现提交以作者信息已去除的补丁重新应用，在本仓库的迁移 Draft PR 中，**尚未进入 `main`**；`docs/ROUTER_RELEASE_COMPOSITION.md` |
-| **BIND1** 安装身份绑定与 PR8 stopped lease 的前提 | 🟡 | 私有仓库中基于 #115 的实现；**尚未迁移**；`docs/ROUTER_HOST_LIFECYCLE.md` §BLOCKED 1 |
+| **Release Composition**（PR6 包 + PR9 Host 统一账本、PR7 所有权分派） | ✅ | OSS PR #6 → `7f16627`，`main` CI 46332577247；`docs/ROUTER_RELEASE_COMPOSITION.md` |
+| **BIND1** 可信安装身份验证（只读；PR8 stopped lease 的前提之一） | 🟡 迁移中 | 私有 BIND1 实现提交以作者信息已去除的补丁重新应用，在本仓库的迁移 Draft PR 中，**尚未进入 `main`**；`docs/ROUTER_INSTALL_IDENTITY.md`。验证结果不是 stop proof、stopped lease、卸载或执行授权 |
+| `RuntimeDirectory ↔ Host 进程身份`绑定、PR8 stopped lease | ⬜ | `docs/ROUTER_HOST_LIFECYCLE.md` §BLOCKED 1；`docs/ROUTER_INSTALL_IDENTITY.md` Known limits |
+| 组合包正式卸载集成 | ⬜（PR8 对组合包失败关闭） | `docs/ROUTER_RELEASE_COMPOSITION.md` |
 | 升级 / 回滚演练 | ⬜ | 路线图 LR-15 Definition of Done |
 | 代码签名、第三方证明、跨机器可复现构建 | ⬜ | 路线图 PR6 小节 |
 | 受支持 Windows 版本发布矩阵、干净机器安装测试 | ⬜ | 路线图 General release gate |
@@ -148,8 +151,7 @@
 
 | 对象 | 内容 | 判断 |
 |---|---|---|
-| 私有 Draft #115 | Release Composition | 路线 §1 第 1 项；迁移 Draft PR 进行中（MASTER_ROADMAP §4.3） |
-| 私有 BIND1 实现 | 安装身份绑定 | 路线 §1 第 2 项 |
+| 私有 BIND1 实现 | 可信安装身份验证 | 路线 §1 第 2 项；迁移 Draft PR 进行中（MASTER_ROADMAP §4.3） |
 | 私有 Draft #111、#112、#113、#114 | HS-1C 错误码 HTTP 映射；SSE 在首个终止事件结束；V1-13 额度切换状态与历史（Router / V4） | **未列入已锁定路线**；是否迁移、何时迁移由项目经理 / 老板决定 |
 | 私有 Draft #67、#88、#93 | OpenCodex 原生选择器；HS-1C 旧分支（已由 #108 取代）；PR5 旧版（已由 #97 取代） | 不迁移，除非老板另行批准 |
 

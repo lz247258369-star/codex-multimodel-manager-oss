@@ -372,6 +372,25 @@ if (Test-Path -LiteralPath $compositionValidator -PathType Leaf) {
 }
 else { Add-Fail "Missing required path: tests/validate-router-release-composition.ps1" }
 
+# LR15-BIND1 read-only installation identity: one real Host publish, a real
+# composition and real PR7 installations in isolated roots.
+$identityValidator = Join-Path $RepositoryRoot "tests/validate-router-install-identity.ps1"
+if (Test-Path -LiteralPath $identityValidator -PathType Leaf) {
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $identityOutput = & (Get-Process -Id $PID).Path -NoLogo -NoProfile -File $identityValidator -RepositoryRoot $RepositoryRoot 2>&1
+        $identityExit = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previousPreference }
+    foreach ($line in $identityOutput) {
+        if ([string]$line -match '^INSTALL_IDENTITY_(SUMMARY|CLAIMS) ') { Write-Host ([string]$line) }
+    }
+    if ($identityExit -eq 0) { Add-Pass "Router install identity validation passed" }
+    else { Add-Fail "Router install identity validation failed (exit $identityExit)"; Write-Host ($identityOutput | Out-String) }
+}
+else { Add-Fail "Missing required path: tests/validate-router-install-identity.ps1" }
+
 # PR10A reuses the existing Release Host build; only an isolated fixture is
 # compiled. Native concurrency is mandatory on the Windows Development Gate.
 $startupValidator = Join-Path $RepositoryRoot "tests/validate-router-host-startup-gate.ps1"
