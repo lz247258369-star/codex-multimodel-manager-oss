@@ -1328,6 +1328,22 @@ $script:RegisteredSlices = @(
             "tests/validate-router-install-identity.ps1" = "Router install identity validation PASSED"
         }
     }
+    # OSS-HOTFIX-R7-V4-STATE-RACE: the V4 UI validator reads the fake Control Plane state under a lock shared with the
+    # fixture writer and fails explicitly on unreadable state (R-7). Test, fixture and PROJECT_STATUS only; no production file.
+    [pscustomobject]@{
+        Name      = "OSS-HOTFIX-R7-V4-STATE-RACE"
+        Base      = "6d744b74099c4c7c2c2bcbab080ef78d0b8d4da6"
+        Tip       = "8891e0f2a98cbf5b31bc194c64fa48d0be518975"
+        Artifacts = @(
+            "docs/PROJECT_STATUS.md",
+            "tests/fixtures/local-router/v4-ui/fake-control-plane.ps1",
+            "tests/validate-local-router-v4-ui.ps1")
+        Markers   = @{
+            "docs/PROJECT_STATUS.md" = "OSS-HOTFIX-R7-V4-STATE-RACE"
+            "tests/fixtures/local-router/v4-ui/fake-control-plane.ps1" = "FAKE_STATE_WRITE_LOCK_TIMEOUT"
+            "tests/validate-local-router-v4-ui.ps1" = "R-7 regression: reliable fake Control Plane state observation"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
