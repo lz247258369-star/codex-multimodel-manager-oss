@@ -578,6 +578,23 @@ PR8 still refuses composition uninstall. Process/runtime-directory binding, the
 stopped lease, D5 and Host start/stop remain outstanding. See
 [Install identity verification](ROUTER_INSTALL_IDENTITY.md).
 
+### LR-15 status — BIND2 runtime and process identity binding (in review)
+
+BIND2 adds a read-only verifier proving, at one observed moment, that a running
+Router Host belongs to one verified installation and one runtime directory: the
+external InstallationId and composition digest (BIND1 steps 1-7 re-proven), the
+installed `Router.Host.exe` pinned against write/rename/delete with the native
+identity BIND1 proved while the Host was stopped, the process (handle held,
+creation time and fingerprint equal to the unchanged schema-v1 owner record,
+still running, image currently named that pinned file), and the pinned local
+NTFS runtime directory whose PR10A startup gate is held for exactly its kernel
+identity. BIND1 keeps its exclusive check and still refuses a running Host.
+OwnerRecord, Host, PR10A, PR10B and PR8 are unchanged. The result is a
+point-in-time observation, never a stop proof, stopped lease or uninstall,
+upgrade, rollback or execution authority; the same-user threat model is
+unchanged. The stopped lease, composition uninstall, D5 and upgrade/rollback
+remain outstanding. See [Runtime binding verification](ROUTER_RUNTIME_BINDING.md).
+
 ## Release gates
 
 ### Architecture gate (LR-0)
