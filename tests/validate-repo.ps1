@@ -403,7 +403,7 @@ if (Test-Path -LiteralPath $runtimeBindingValidator -PathType Leaf) {
     }
     finally { $ErrorActionPreference = $previousPreference }
     foreach ($line in $runtimeBindingOutput) {
-        if ([string]$line -match '^RUNTIME_BINDING_(SUMMARY|CLAIMS|CLEANUP) ') { Write-Host ([string]$line) }
+        if ([string]$line -match '^RUNTIME_BINDING_(SUMMARY|CLAIMS|CLEANUP|ENV) ') { Write-Host ([string]$line) }
     }
     if ($runtimeBindingExit -eq 0) { Add-Pass "Router runtime binding validation passed" }
     else { Add-Fail "Router runtime binding validation failed (exit $runtimeBindingExit)"; Write-Host ($runtimeBindingOutput | Out-String) }

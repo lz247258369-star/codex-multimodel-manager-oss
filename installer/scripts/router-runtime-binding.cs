@@ -48,6 +48,10 @@ namespace CodexManager.Installation
         private static extern uint GetDriveTypeW(string root);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr OpenMutexW(uint access, bool inherit, string name);
+        // Read-only query of a mutant's state and owner (MutantBasicInformation = 0,
+        // MutantOwnerInformation = 1). Never acquires, waits on or releases it.
+        [DllImport("ntdll.dll")]
+        private static extern int NtQueryMutant(IntPtr mutant, int informationClass, byte[] information, int length, out int returned);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int processId);
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -68,7 +72,7 @@ namespace CodexManager.Installation
         private const uint OpenExisting = 3u;
         private const uint BackupSemantics = 0x02000000u, OpenReparsePoint = 0x00200000u;
         private const uint AttributeDirectory = 0x10u, AttributeReparsePoint = 0x400u;
-        private const uint ProcessQueryLimited = 0x1000u, Synchronize = 0x00100000u;
+        private const uint ProcessQueryLimited = 0x1000u, Synchronize = 0x00100000u, MutantQueryState = 0x0001u;
 
         private readonly List<SafeFileHandle> _pins = new List<SafeFileHandle>();
         private readonly List<string> _pinPaths = new List<string>();
@@ -187,22 +191,45 @@ namespace CodexManager.Installation
                 return "Global\\CodexManager.Router.Startup.v1." + BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(material))).Replace("-", "");
         }
 
-        // True only if the gate object for this exact directory identity exists,
-        // i.e. a Host currently holds that runtime directory's startup gate. The
-        // object is opened for SYNCHRONIZE only and never waited on, so the
-        // probe can neither acquire nor block the gate.
-        public static bool StartupGatePresent(string directoryIdentity)
+        // The process that currently OWNS the PR10A startup gate of this exact
+        // directory identity: -1 = no gate object exists, 0 = the object exists
+        // but nobody owns it (unheld or abandoned), otherwise the owning PID as
+        // reported by the kernel for the owning thread. A Host owns its gate on a
+        // dedicated thread for its whole lifetime (WindowsRouterStartupGate), so
+        // an owner PID equal to the bound process proves that process holds the
+        // gate of this runtime directory. Existence alone proves nothing.
+        // Opened for MUTANT_QUERY_STATE | SYNCHRONIZE only and never waited on:
+        // the probe can neither acquire, block nor release the gate. Any query
+        // failure (including an unsupported information class) throws.
+        public static long StartupGateOwner(string directoryIdentity)
         {
-            IntPtr handle = OpenMutexW(Synchronize, false, StartupGateName(directoryIdentity));
+            IntPtr handle = OpenMutexW(MutantQueryState | Synchronize, false, StartupGateName(directoryIdentity));
             if (handle == IntPtr.Zero)
             {
                 int error = Marshal.GetLastWin32Error();
-                if (error == 2) return false;
-                throw new IOException("runtime_binding_gate_unverifiable: " + error);
+                if (error == 2) return -1;
+                throw new IOException("runtime_binding_gate_unverifiable: open " + error);
             }
-            CloseHandle(handle);
-            return true;
+            try
+            {
+                byte[] basic = new byte[8];
+                int returned;
+                int status = NtQueryMutant(handle, 0, basic, basic.Length, out returned);
+                if (status != 0 || returned < 6) throw new IOException("runtime_binding_gate_unverifiable: basic 0x" + status.ToString("x8"));
+                byte[] owner = new byte[16];
+                status = NtQueryMutant(handle, 1, owner, owner.Length, out returned);
+                if (status != 0 || returned != 16) throw new IOException("runtime_binding_gate_unverifiable: owner 0x" + status.ToString("x8"));
+                int count = BitConverter.ToInt32(basic, 0);
+                long ownerPid = BitConverter.ToInt64(owner, 0);
+                long ownerThread = BitConverter.ToInt64(owner, 8);
+                if (count > 0 || basic[5] != 0) return ownerPid == 0 && ownerThread == 0 ? 0 : Fail("unowned gate reports an owner");
+                if (ownerPid <= 0 || ownerPid > int.MaxValue || ownerThread <= 0) return Fail("owned gate without an owner");
+                return ownerPid;
+            }
+            finally { CloseHandle(handle); }
         }
+
+        private static long Fail(string detail) { throw new IOException("runtime_binding_gate_unverifiable: " + detail); }
 
         // ---- process --------------------------------------------------------
 

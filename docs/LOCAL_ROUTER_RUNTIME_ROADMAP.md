@@ -587,8 +587,9 @@ installed `Router.Host.exe` pinned against write/rename/delete with the native
 identity BIND1 proved while the Host was stopped, the process (handle held,
 creation time and fingerprint equal to the unchanged schema-v1 owner record,
 still running, image currently named that pinned file), and the pinned local
-NTFS runtime directory whose PR10A startup gate is held for exactly its kernel
-identity. BIND1 keeps its exclusive check and still refuses a running Host.
+NTFS runtime directory whose PR10A startup gate (for exactly its kernel
+identity) is owned by that same process, per a kernel owner query rather than
+the mere existence of the gate object. BIND1 keeps its exclusive check and still refuses a running Host.
 OwnerRecord, Host, PR10A, PR10B and PR8 are unchanged. The result is a
 point-in-time observation, never a stop proof, stopped lease or uninstall,
 upgrade, rollback or execution authority; the same-user threat model is

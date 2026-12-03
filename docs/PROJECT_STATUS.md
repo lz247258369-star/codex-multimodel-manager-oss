@@ -9,11 +9,11 @@
 | 项 | 值 |
 |---|---|
 | 仓库 | `lz247258369-star/codex-multimodel-manager-oss`（公开，Apache-2.0；历史从一个脱敏导入提交开始，见 [OSS_GENESIS.md](OSS_GENESIS.md)） |
-| 最近核对日期 | 2026-12-02（LR15-BIND2-RUNTIME-PROCESS-BINDING） |
+| 最近核对日期 | 2026-12-03（LR15-BIND2-IDENTITY-BINDING-REVIEW-FIX） |
 | 最近核对的 `main` | `5969f7d668e3e7f7a9cc7dddebf14b1073701393`（Merge OSS PR #8） |
 | 该 `main` 的 CI | Development Gate run `47017731495`：event = push，**success**：`development-gate` 作业（job `143951361121`，第 1 次）82/82 |
 | 当前阶段 | OSS 辅助建设阶段已结束（OSS-M1 … OSS-M4-3）；V1 产品主线：Release Composition 已完成；BIND1 退出验收 PASS；**BIND2 进行中** |
-| 当前任务 | LR15-BIND2-RUNTIME-PROCESS-BINDING（只读的运行目录与 Host 进程身份绑定；Draft PR，未进入 `main`） |
+| 当前任务 | LR15-BIND2-IDENTITY-BINDING-REVIEW-FIX（BIND2 验收中的定向补强：启动门持有者证明、双活 Host 跨目录混淆、OwnerRecord 有效性、最终一致性、CI 用例 I；仍是同一 Draft PR，未进入 `main`） |
 | 下一项排定任务 | 项目经理独立验收 BIND2；之后是 §1 第 3 项的其余部分（开工以项目经理下发的施工任务书为准） |
 | 仓库内版本标识 | `manifest.json` = `3.8.0`，`CHANGELOG.md` 最新条目 = 3.8.0（2026-08-23） |
 
@@ -29,7 +29,7 @@
 | — | OSS-M4-4 | **暂缓，不施工** | 需项目经理重新批准 |
 | 1 | **Release Composition 迁移**：把私有 Draft #115 的已开发实现（PR6 发布包 + PR9 Host → 统一账本的组合包，PR7 所有权分派）作为普通 PR 重新应用到本仓库 | **已完成**：OSS PR #6 → `7f16627`，`main` CI 46332577247 成功 | — |
 | 2 | **BIND1 迁移**：只读的可信安装身份验证（`InstallationId ↔ InstallRoot ↔ PR7 所有权记录 ↔ 组合包外部摘要 ↔ 已安装 Router.Host.exe` 及其 Windows 文件身份），依赖 1 | **已完成**：OSS PR #7 → `6d744b7`（该 `main` 的 CI 46887570796 因 R-7 失败）；R-7 修复 OSS PR #8 → `5969f7d`，`main` CI 47017731495 成功；项目经理退出验收 PASS | — |
-| 3a | **BIND2**：只读的运行目录与 Host 进程身份绑定（`已验证安装 ↔ 已固定的 Router.Host.exe 及其 BIND1 原生身份 ↔ 实际 Host 进程 ↔ RuntimeDirectory 内核身份 ↔ PR10A 启动门`），时点观察，不是 stop proof、stopped lease 或卸载 / 升级 / 回滚授权 | **进行中**：Draft PR，未进入 `main` | 项目经理任务书 LR15-BIND2-RUNTIME-PROCESS-BINDING |
+| 3a | **BIND2**：只读的运行目录与 Host 进程身份绑定（`已验证安装 ↔ 已固定的 Router.Host.exe 及其 BIND1 原生身份 ↔ 实际 Host 进程 ↔ RuntimeDirectory 内核身份 ↔ PR10A 启动门`），时点观察，不是 stop proof、stopped lease 或卸载 / 升级 / 回滚授权 | **验收中**：Draft PR，未进入 `main`；首个 PR HEAD 的 CI 因用例 I 失败（CI 47098388063），按 REVIEW-FIX 补强 | 项目经理任务书 LR15-BIND2-RUNTIME-PROCESS-BINDING、LR15-BIND2-IDENTITY-BINDING-REVIEW-FIX |
 | 3 | 安装、卸载（含 PR8 stopped lease）、升级、回滚及 V1 其他剩余功能（按 MASTER_ROADMAP §4 与真实 Git 逐项确定） | 排定；stopped lease 未实现，组合包卸载仍失败关闭 | 逐项任务书 |
 | 4 | 全功能回归、安全验收、真实环境验证、V1 发布审批 | 排定 | 老板审批 |
 
@@ -123,7 +123,7 @@
 | PR10B Host 生命周期控制器（Status / Start / Stop） | ✅ | #103；OSS PR #4 修复运行态状态文件替换竞态 |
 | **Release Composition**（PR6 包 + PR9 Host 统一账本、PR7 所有权分派） | ✅ | OSS PR #6 → `7f16627`，`main` CI 46332577247；`docs/ROUTER_RELEASE_COMPOSITION.md` |
 | **BIND1** 可信安装身份验证（只读；PR8 stopped lease 的前提之一） | ✅ | OSS PR #7 → `6d744b7`；`docs/ROUTER_INSTALL_IDENTITY.md`。合并时 `main` CI 46887570796 因 R-7 失败；R-7 修复后 `main` `5969f7d` 的 CI 47017731495 成功。验证结果不是 stop proof、stopped lease、卸载或执行授权 |
-| **BIND2** `RuntimeDirectory ↔ Host 进程身份`绑定（只读，时点观察） | 🟡 进行中（Draft PR，未进入 `main`） | `docs/ROUTER_RUNTIME_BINDING.md`。绑定结果不是 stop proof、stopped lease、卸载 / 升级 / 回滚或执行授权；同用户威胁模型不变；D5 未完成 |
+| **BIND2** `RuntimeDirectory ↔ Host 进程身份`绑定（只读，时点观察） | 🟡 验收中（Draft PR，未进入 `main`） | `docs/ROUTER_RUNTIME_BINDING.md`。启动门证据为内核持有者 = 绑定进程（不是对象存在）；绑定结果不是 stop proof、stopped lease、卸载 / 升级 / 回滚或执行授权；同用户威胁模型不变；D5 未完成；R-8 未修复 |
 | PR8 stopped lease | ⬜ | `docs/ROUTER_HOST_LIFECYCLE.md` §BLOCKED 1 |
 | 组合包正式卸载集成 | ⬜（PR8 对组合包失败关闭） | `docs/ROUTER_RELEASE_COMPOSITION.md` |
 | 升级 / 回滚演练 | ⬜ | 路线图 LR-15 Definition of Done |
