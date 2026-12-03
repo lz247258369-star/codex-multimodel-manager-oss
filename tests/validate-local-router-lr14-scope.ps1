@@ -1377,6 +1377,31 @@ $script:RegisteredSlices = @(
             "tests/validate-router-runtime-binding.ps1" = "RUNTIME_BINDING_SUMMARY"
         }
     }
+    # LR15-BIND2-IDENTITY-BINDING-REVIEW-FIX: directed BIND2 review fixes. Gate evidence is the kernel owner of the PR10A
+    # gate (must equal the bound PID), owner records are read at least as strictly as OwnerRecordValidator, the final pass confirms
+    # liveness last; validator adds two live Hosts, gate, owner-record and final-consistency cases and the CI case I token fix.
+    [pscustomobject]@{
+        Name      = "LR15-BIND2-IDENTITY-BINDING-REVIEW-FIX"
+        Base      = "e278ac2d76e52ac83dd943ba28f033cf541c58b4"
+        Tip       = "39d69567ab3974d428bf99336eefc909cf5280ee"
+        Artifacts = @(
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md",
+            "docs/PROJECT_STATUS.md",
+            "docs/ROUTER_RUNTIME_BINDING.md",
+            "installer/scripts/router-runtime-binding.cs",
+            "installer/scripts/router-runtime-binding.psm1",
+            "tests/validate-repo.ps1",
+            "tests/validate-router-runtime-binding.ps1")
+        Markers   = @{
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md" = "owned by that same process, per a kernel owner query rather than"
+            "docs/PROJECT_STATUS.md" = "BIND2 验收中的定向补强"
+            "docs/ROUTER_RUNTIME_BINDING.md" = "## Gate ownership, not gate existence"
+            "installer/scripts/router-runtime-binding.cs" = "public static long StartupGateOwner(string directoryIdentity)"
+            "installer/scripts/router-runtime-binding.psm1" = "runtime_binding_runtime_gate_held_by_other_process"
+            "tests/validate-repo.ps1" = "RUNTIME_BINDING_(SUMMARY|CLAIMS|CLEANUP|ENV)"
+            "tests/validate-router-runtime-binding.ps1" = "# --- X: two live Hosts of the same installation (cross-directory confusion) -----"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
