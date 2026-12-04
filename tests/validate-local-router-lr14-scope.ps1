@@ -1344,6 +1344,64 @@ $script:RegisteredSlices = @(
             "tests/validate-local-router-v4-ui.ps1" = "R-7 regression: reliable fake Control Plane state observation"
         }
     }
+    # LR15-BIND2-RUNTIME-PROCESS-BINDING: read-only runtime/process identity binding of a running Router Host to its
+    # verified installation and runtime directory (point-in-time; no lease, stop proof or uninstall authority). Installer module +
+    # native probe, BIND1 private core extraction, validator, validate-repo hook, docs and status sync; no local-router change.
+    [pscustomobject]@{
+        Name      = "LR15-BIND2-RUNTIME-PROCESS-BINDING"
+        Base      = "5969f7d668e3e7f7a9cc7dddebf14b1073701393"
+        Tip       = "3abf1a286df403fbff18cc5343c4f0b9dd62bf4f"
+        Artifacts = @(
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md",
+            "docs/MASTER_ROADMAP.md",
+            "docs/PROJECT_STATUS.md",
+            "docs/ROUTER_HOST_LIFECYCLE.md",
+            "docs/ROUTER_INSTALL_IDENTITY.md",
+            "docs/ROUTER_RUNTIME_BINDING.md",
+            "installer/scripts/router-install-identity.psm1",
+            "installer/scripts/router-runtime-binding.cs",
+            "installer/scripts/router-runtime-binding.psm1",
+            "tests/validate-repo.ps1",
+            "tests/validate-router-runtime-binding.ps1")
+        Markers   = @{
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md" = "BIND2 runtime and process identity binding (in review)"
+            "docs/MASTER_ROADMAP.md" = "OSS PR #7"
+            "docs/PROJECT_STATUS.md" = "LR15-BIND2-RUNTIME-PROCESS-BINDING"
+            "docs/ROUTER_HOST_LIFECYCLE.md" = "This controller is unchanged by BIND2."
+            "docs/ROUTER_INSTALL_IDENTITY.md" = "BIND2 pins that identity for a running Host."
+            "docs/ROUTER_RUNTIME_BINDING.md" = "Runtime Binding Verification v1"
+            "installer/scripts/router-install-identity.psm1" = "Get-RouterInstallIdentityCore"
+            "installer/scripts/router-runtime-binding.cs" = "RouterRuntimeBindingProbe"
+            "installer/scripts/router-runtime-binding.psm1" = "Get-RouterVerifiedRuntimeBinding"
+            "tests/validate-repo.ps1" = "Router runtime binding validation passed"
+            "tests/validate-router-runtime-binding.ps1" = "RUNTIME_BINDING_SUMMARY"
+        }
+    }
+    # LR15-BIND2-IDENTITY-BINDING-REVIEW-FIX: directed BIND2 review fixes. Gate evidence is the kernel owner of the PR10A
+    # gate (must equal the bound PID), owner records are read at least as strictly as OwnerRecordValidator, the final pass confirms
+    # liveness last; validator adds two live Hosts, gate, owner-record and final-consistency cases and the CI case I token fix.
+    [pscustomobject]@{
+        Name      = "LR15-BIND2-IDENTITY-BINDING-REVIEW-FIX"
+        Base      = "e278ac2d76e52ac83dd943ba28f033cf541c58b4"
+        Tip       = "39d69567ab3974d428bf99336eefc909cf5280ee"
+        Artifacts = @(
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md",
+            "docs/PROJECT_STATUS.md",
+            "docs/ROUTER_RUNTIME_BINDING.md",
+            "installer/scripts/router-runtime-binding.cs",
+            "installer/scripts/router-runtime-binding.psm1",
+            "tests/validate-repo.ps1",
+            "tests/validate-router-runtime-binding.ps1")
+        Markers   = @{
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md" = "owned by that same process, per a kernel owner query rather than"
+            "docs/PROJECT_STATUS.md" = "BIND2 验收中的定向补强"
+            "docs/ROUTER_RUNTIME_BINDING.md" = "## Gate ownership, not gate existence"
+            "installer/scripts/router-runtime-binding.cs" = "public static long StartupGateOwner(string directoryIdentity)"
+            "installer/scripts/router-runtime-binding.psm1" = "runtime_binding_runtime_gate_held_by_other_process"
+            "tests/validate-repo.ps1" = "RUNTIME_BINDING_(SUMMARY|CLAIMS|CLEANUP|ENV)"
+            "tests/validate-router-runtime-binding.ps1" = "# --- X: two live Hosts of the same installation (cross-directory confusion) -----"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }

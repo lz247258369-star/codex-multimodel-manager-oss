@@ -391,6 +391,25 @@ if (Test-Path -LiteralPath $identityValidator -PathType Leaf) {
 }
 else { Add-Fail "Missing required path: tests/validate-router-install-identity.ps1" }
 
+# LR15-BIND2 read-only runtime/process binding: one real Host publish, real
+# Hosts started and gracefully stopped through PR10B in isolated homes.
+$runtimeBindingValidator = Join-Path $RepositoryRoot "tests/validate-router-runtime-binding.ps1"
+if (Test-Path -LiteralPath $runtimeBindingValidator -PathType Leaf) {
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $runtimeBindingOutput = & (Get-Process -Id $PID).Path -NoLogo -NoProfile -File $runtimeBindingValidator -RepositoryRoot $RepositoryRoot 2>&1
+        $runtimeBindingExit = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previousPreference }
+    foreach ($line in $runtimeBindingOutput) {
+        if ([string]$line -match '^RUNTIME_BINDING_(SUMMARY|CLAIMS|CLEANUP|ENV) ') { Write-Host ([string]$line) }
+    }
+    if ($runtimeBindingExit -eq 0) { Add-Pass "Router runtime binding validation passed" }
+    else { Add-Fail "Router runtime binding validation failed (exit $runtimeBindingExit)"; Write-Host ($runtimeBindingOutput | Out-String) }
+}
+else { Add-Fail "Missing required path: tests/validate-router-runtime-binding.ps1" }
+
 # PR10A reuses the existing Release Host build; only an isolated fixture is
 # compiled. Native concurrency is mandatory on the Windows Development Gate.
 $startupValidator = Join-Path $RepositoryRoot "tests/validate-router-host-startup-gate.ps1"

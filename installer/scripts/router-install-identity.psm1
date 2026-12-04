@@ -20,14 +20,10 @@ function Read-RouterIdentityLedger([string]$Path, [string]$ExpectedSha256) {
     return ([Text.UTF8Encoding]::new($false, $true).GetString($bytes) | ConvertFrom-Json)
 }
 
-function Get-RouterVerifiedInstallIdentity {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string]$CompositionRoot,
-        [Parameter(Mandatory)][string]$InstallRoot,
-        [Parameter(Mandatory)][string]$ExpectedCompositionSha256,
-        [Parameter(Mandatory)][guid]$ExpectedInstallationId
-    )
+# Steps 1-7: the trust checks that read files only through shared reads. They
+# are shared, unchanged, with the LR15-BIND2 running-Host binding; the native
+# file identity (step 8) is NOT part of this core.
+function Get-RouterInstallIdentityCore([string]$CompositionRoot, [string]$InstallRoot, [string]$ExpectedCompositionSha256, [guid]$ExpectedInstallationId) {
     & $script:Policy { Assert-RouterCompositionPlatform }
     if ($ExpectedCompositionSha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'install_identity_expected_digest_required' }
     if ($ExpectedInstallationId -eq [guid]::Empty) { throw 'install_identity_expected_installation_id_required' }
@@ -87,6 +83,24 @@ function Get-RouterVerifiedInstallIdentity {
         } (Join-Path $paths.install 'router-host') $hostComponent.manifest_sha256 $hostComponent.package_sha256 $composition.release.version $composition.release.source_commit
     }
     catch { throw "install_identity_installed_host_refused: $($_.Exception.Message)" }
+
+    return [pscustomobject]@{
+        paths = $paths; ownership_path = $ownershipPath; ownership_bytes = $ownershipBytes; ownership_sha256 = $ownershipSha256
+        composition = $composition; plan = $plan; owned_host = $ownedHost; host_component = $hostComponent
+    }
+}
+
+function Get-RouterVerifiedInstallIdentity {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$CompositionRoot,
+        [Parameter(Mandatory)][string]$InstallRoot,
+        [Parameter(Mandatory)][string]$ExpectedCompositionSha256,
+        [Parameter(Mandatory)][guid]$ExpectedInstallationId
+    )
+    $core = Get-RouterInstallIdentityCore $CompositionRoot $InstallRoot $ExpectedCompositionSha256 $ExpectedInstallationId
+    $paths = $core.paths; $ownershipPath = $core.ownership_path; $ownershipBytes = $core.ownership_bytes
+    $ownershipSha256 = $core.ownership_sha256; $composition = $core.composition; $plan = $core.plan; $ownedHost = $core.owned_host
 
     # 7-9. Native identity: exact size/hash, no reparse point, no hard link, no
     # path alias, read under an exclusive handle. The entry is proven twice.

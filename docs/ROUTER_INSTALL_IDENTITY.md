@@ -72,14 +72,15 @@ and passing an identity result as a lifecycle guard is refused.
 - Identity is content-addressed: a byte-identical composition at another path
   verifies the same installation.
 - A byte-identical replacement of `Router.Host.exe` verifies by content but
-  reports a new `file_identity`. Pinning that identity is the job of the later
-  process binding.
-- Because Snapshot needs an exclusive handle, a running Host (whose loader holds
-  `Router.Host.exe` open) cannot be identity-verified. Process binding must
-  account for this.
-- Custom `CODEX_HOME` disjointness (D5), process/runtime-directory binding,
-  stopped lease, uninstall, upgrade/rollback and Host start/stop remain
-  outstanding.
+  reports a new `file_identity`. BIND2 pins that identity for a running Host.
+- Because Snapshot needs an exclusive handle, a running Host cannot be
+  identity-verified here: the .NET runtime keeps its own read handles on the
+  `Router.*.dll` assemblies (measured: 27 of 33 files refuse an exclusive open).
+  This check is deliberately kept exclusive; the running case is covered by
+  BIND2 ([runtime binding](ROUTER_RUNTIME_BINDING.md)), which takes this
+  result's `host_entry.file_identity` from a stopped Host as its anchor.
+- Custom `CODEX_HOME` disjointness (D5), stopped lease, uninstall,
+  upgrade/rollback remain outstanding.
 
 Validation: `tests/validate-router-install-identity.ps1` (Windows x64; one real
 PR9 publish per run). It prints `INSTALL_IDENTITY_SUMMARY` and ends with

@@ -197,10 +197,13 @@ exception message or Provider key is ever logged.
    requires `IRouterLifecycleGuard.AcquireStopped(installRoot, installationId)`
    with an `IStoppedRouterLease.AssertStopped()` proof. That needs a trusted
    `InstallationId ↔ InstallRoot ↔ verified Host binary ↔ RuntimeDirectory ↔ Host
-   process identity` binding which does not exist (PR10A provides a
-   runtime-directory kernel identity only, and PR9 remains
-   `installation_permitted=false`). No lease is produced, no `AcquireStopped`
-   success is fabricated, and uninstall keeps failing closed.
+   process identity` binding. BIND1 and BIND2
+   ([runtime binding](ROUTER_RUNTIME_BINDING.md)) now verify that chain read-only
+   for a running Host at one observed moment, but a binding is not a stopped
+   lease: the lease itself (start inhibition plus a current stop proof) does not
+   exist, and PR9 remains `installation_permitted=false`. No lease is produced,
+   no `AcquireStopped` success is fabricated, and uninstall keeps failing closed.
+   This controller is unchanged by BIND2.
 2. **Remote or cross-user control.** The endpoint is loopback-host-local and
    current-user-only by construction. The pipe DACL is applied by
    `PipeOptions.CurrentUserOnly`; the controller verifies the endpoint file's
