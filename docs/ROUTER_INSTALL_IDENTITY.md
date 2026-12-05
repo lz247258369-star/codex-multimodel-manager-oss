@@ -79,7 +79,10 @@ and passing an identity result as a lifecycle guard is refused.
   This check is deliberately kept exclusive; the running case is covered by
   BIND2 ([runtime binding](ROUTER_RUNTIME_BINDING.md)), which takes this
   result's `host_entry.file_identity` from a stopped Host as its anchor.
-- Custom `CODEX_HOME` disjointness (D5), stopped lease, uninstall,
+- The [stopped lease](ROUTER_STOPPED_LEASE.md) reuses a fresh result of this
+  verification as its identity claim and re-proves it under its own handles;
+  this result alone still grants nothing.
+- Custom `CODEX_HOME` disjointness (D5), composition uninstall and
   upgrade/rollback remain outstanding.
 
 Validation: `tests/validate-router-install-identity.ps1` (Windows x64; one real

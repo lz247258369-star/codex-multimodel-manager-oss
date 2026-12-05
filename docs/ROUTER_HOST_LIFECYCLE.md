@@ -200,10 +200,12 @@ exception message or Provider key is ever logged.
    process identity` binding. BIND1 and BIND2
    ([runtime binding](ROUTER_RUNTIME_BINDING.md)) now verify that chain read-only
    for a running Host at one observed moment, but a binding is not a stopped
-   lease: the lease itself (start inhibition plus a current stop proof) does not
-   exist, and PR9 remains `installation_permitted=false`. No lease is produced,
-   no `AcquireStopped` success is fabricated, and uninstall keeps failing closed.
-   This controller is unchanged by BIND2.
+   lease. The installation-level lease now exists separately
+   ([Router stopped lease](ROUTER_STOPPED_LEASE.md)); it never stops a Host, so
+   a known running Host must still be stopped through this controller first.
+   PR8 orchestration is not wired to it, PR9 remains
+   `installation_permitted=false`, and composition uninstall keeps failing
+   closed. This controller is unchanged by BIND2 and the lease.
 2. **Remote or cross-user control.** The endpoint is loopback-host-local and
    current-user-only by construction. The pipe DACL is applied by
    `PipeOptions.CurrentUserOnly`; the controller verifies the endpoint file's

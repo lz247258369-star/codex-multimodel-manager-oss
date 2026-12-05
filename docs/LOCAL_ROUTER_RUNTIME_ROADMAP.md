@@ -578,7 +578,7 @@ PR8 still refuses composition uninstall. Process/runtime-directory binding, the
 stopped lease, D5 and Host start/stop remain outstanding. See
 [Install identity verification](ROUTER_INSTALL_IDENTITY.md).
 
-### LR-15 status — BIND2 runtime and process identity binding (in review)
+### LR-15 status — BIND2 runtime and process identity binding (merged)
 
 BIND2 adds a read-only verifier proving, at one observed moment, that a running
 Router Host belongs to one verified installation and one runtime directory: the
@@ -595,6 +595,27 @@ point-in-time observation, never a stop proof, stopped lease or uninstall,
 upgrade, rollback or execution authority; the same-user threat model is
 unchanged. The stopped lease, composition uninstall, D5 and upgrade/rollback
 remain outstanding. See [Runtime binding verification](ROUTER_RUNTIME_BINDING.md).
+
+### LR-15 status — Stopped lease (in review)
+
+The stopped lease implements the PR8 `IRouterLifecycleGuard` /
+`IStoppedRouterLease` contract for one complete, verified composition
+installation. It reuses a fresh BIND1 verification and holds exclusive
+write-intent handles on the complete ledger Host file set, its directories,
+the install root and the ownership ledger; every `AssertStopped` re-proves all
+of them and any lost condition breaks the lease permanently. For supported
+installations and start paths this is the current-stop and start-exclusion
+evidence; it does not prove that every related process exited, does not cover
+arbitrary assembly loading, is not a PR10B stop proof and never stops a Host.
+`WindowsOwnedFile` gains an internal handle chain shared with its path API so
+the lease can consume its own handles; a partially consumed lease is not
+evidence for the whole installation. `router-safe-uninstall.ps1` is not wired
+to the lease and composition uninstall still fails closed. Status:
+installation lease implemented; low-level handle consumption implemented and
+validated only in isolated tests; uninstall integration, interruption and
+partial-uninstall recovery and end-to-end acceptance not started (deferred).
+D5 and upgrade/rollback remain outstanding. See
+[Router stopped lease](ROUTER_STOPPED_LEASE.md).
 
 ## Release gates
 

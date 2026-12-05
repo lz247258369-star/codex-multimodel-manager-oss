@@ -52,6 +52,12 @@ namespace CodexManager.Installation
         }
         private static SafeFileHandle Open(string path, bool deleting)
         {
+            return OpenExclusive(path, 0x80000000u | (deleting ? 0x10000u : 0u));
+        }
+        // Shared by the path API and the LR15 stopped lease: same platform,
+        // network-path, ancestor and exclusive-open rules; only the access differs.
+        internal static SafeFileHandle OpenExclusive(string path, uint access)
+        {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 throw new PlatformNotSupportedException("Production uninstall requires Windows handle semantics");
             string full = Path.GetFullPath(path);
@@ -60,12 +66,11 @@ namespace CodexManager.Installation
             CheckAncestors(full);
             // No sharing: competing writers/renames/deleters fail while verified.
             // OPEN_REPARSE_POINT opens the link itself, never follows the leaf.
-            SafeFileHandle handle = CreateFileW(full, 0x80000000u | (deleting ? 0x10000u : 0u),
-                0, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
+            SafeFileHandle handle = CreateFileW(full, access, 0, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
             if (handle.IsInvalid) { int error = Marshal.GetLastWin32Error(); handle.Dispose(); throw new Win32Exception(error); }
             return handle;
         }
-        private static string CheckHandle(SafeFileHandle handle, string path)
+        internal static string CheckHandle(SafeFileHandle handle, string path)
         {
             FileInfo info;
             if (!GetFileInformationByHandle(handle, out info)) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -81,42 +86,52 @@ namespace CodexManager.Installation
             CheckAncestors(path);
             return info.Volume.ToString("x8") + ":" + info.IndexHigh.ToString("x8") + info.IndexLow.ToString("x8");
         }
-        private static void CheckContent(FileStream stream, long size, string sha256)
+        // Reads through the caller's handle without taking ownership of it, so a
+        // lease-held handle is never closed by a stream wrapper.
+        private static void CheckContent(SafeFileHandle handle, long size, string sha256)
         {
-            if (stream.Length != size) throw new IOException("Owned file size changed");
-            using (SHA256 hash = SHA256.Create())
+            if (RandomAccess.GetLength(handle) != size) throw new IOException("Owned file size changed");
+            using (IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             {
-                string actual = BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+                byte[] buffer = new byte[81920];
+                long offset = 0;
+                int read;
+                while ((read = RandomAccess.Read(handle, buffer, offset)) > 0) { hash.AppendData(buffer, 0, read); offset += read; }
+                if (offset != size) throw new IOException("Owned file size changed");
+                string actual = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
                 if (!string.Equals(actual, sha256, StringComparison.Ordinal)) throw new IOException("Owned file hash changed");
             }
+        }
+        // The verification chain shared by the path API and the stopped lease.
+        internal static string VerifyOpen(SafeFileHandle handle, string path, long size, string sha256)
+        {
+            string id = CheckHandle(handle, path);
+            CheckContent(handle, size, sha256);
+            if (CheckHandle(handle, path) != id) throw new IOException("File identity changed");
+            return id;
+        }
+        internal static void DeleteOpen(SafeFileHandle handle, string path, long size, string sha256, string expectedIdentity, IStoppedRouterLease lease)
+        {
+            if (CheckHandle(handle, path) != expectedIdentity) throw new IOException("Owned file replaced");
+            CheckContent(handle, size, sha256);
+            if (CheckHandle(handle, path) != expectedIdentity) throw new IOException("Owned file replaced");
+            if (lease == null) throw new IOException("Stopped lease missing");
+            lease.AssertStopped();
+            Disposition disposition = new Disposition { Delete = true };
+            // FileDispositionInfo: delete the verified open object, never
+            // resolve its pathname again. Closing the handle completes deletion.
+            if (!SetFileInformationByHandle(handle, 4, ref disposition, (uint)Marshal.SizeOf(typeof(Disposition))))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
         }
         public static string Snapshot(string path, long size, string sha256)
         {
             using (SafeFileHandle handle = Open(path, false))
-            using (FileStream stream = new FileStream(handle, FileAccess.Read))
-            {
-                string id = CheckHandle(handle, path);
-                CheckContent(stream, size, sha256);
-                if (CheckHandle(handle, path) != id) throw new IOException("File identity changed");
-                return id;
-            }
+                return VerifyOpen(handle, path, size, sha256);
         }
         public static void Delete(string path, long size, string sha256, string expectedIdentity, IStoppedRouterLease lease)
         {
             using (SafeFileHandle handle = Open(path, true))
-            using (FileStream stream = new FileStream(handle, FileAccess.Read))
-            {
-                if (CheckHandle(handle, path) != expectedIdentity) throw new IOException("Owned file replaced");
-                CheckContent(stream, size, sha256);
-                if (CheckHandle(handle, path) != expectedIdentity) throw new IOException("Owned file replaced");
-                if (lease == null) throw new IOException("Stopped lease missing");
-                lease.AssertStopped();
-                Disposition disposition = new Disposition { Delete = true };
-                // FileDispositionInfo: delete the verified open object, never
-                // resolve its pathname again. Dispose completes deletion.
-                if (!SetFileInformationByHandle(handle, 4, ref disposition, (uint)Marshal.SizeOf(typeof(Disposition))))
-                    throw new Win32Exception(Marshal.GetLastWin32Error());
-            }
+                DeleteOpen(handle, path, size, sha256, expectedIdentity, lease);
         }
     }
 }

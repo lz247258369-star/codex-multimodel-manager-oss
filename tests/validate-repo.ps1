@@ -410,6 +410,25 @@ if (Test-Path -LiteralPath $runtimeBindingValidator -PathType Leaf) {
 }
 else { Add-Fail "Missing required path: tests/validate-router-runtime-binding.ps1" }
 
+# LR15-STOPPED-LEASE installation-level stopped lease: one real Host publish,
+# real Hosts started in isolated homes and stopped only through PR10B.
+$stoppedLeaseValidator = Join-Path $RepositoryRoot "tests/validate-router-stopped-lease.ps1"
+if (Test-Path -LiteralPath $stoppedLeaseValidator -PathType Leaf) {
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $stoppedLeaseOutput = & (Get-Process -Id $PID).Path -NoLogo -NoProfile -File $stoppedLeaseValidator -RepositoryRoot $RepositoryRoot 2>&1
+        $stoppedLeaseExit = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previousPreference }
+    foreach ($line in $stoppedLeaseOutput) {
+        if ([string]$line -match '^STOPPED_LEASE_(SUMMARY|CLAIMS|DEFERRED|CLEANUP) ') { Write-Host ([string]$line) }
+    }
+    if ($stoppedLeaseExit -eq 0) { Add-Pass "Router stopped lease validation passed" }
+    else { Add-Fail "Router stopped lease validation failed (exit $stoppedLeaseExit)"; Write-Host ($stoppedLeaseOutput | Out-String) }
+}
+else { Add-Fail "Missing required path: tests/validate-router-stopped-lease.ps1" }
+
 # PR10A reuses the existing Release Host build; only an isolated fixture is
 # compiled. Native concurrency is mandatory on the Windows Development Gate.
 $startupValidator = Join-Path $RepositoryRoot "tests/validate-router-host-startup-gate.ps1"
