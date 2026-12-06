@@ -1460,6 +1460,60 @@ $script:RegisteredSlices = @(
             "tests/validate-router-stopped-lease.ps1" = "C5-5: the original PR8 WindowsOwnedFile.Delete refuses a partially consumed real lease"
         }
     }
+    # LR15-PR8-COMPOSITION-UNINSTALL-INTEGRATION: composition uninstall through a separate WindowsUninstallTransaction (not a stopped
+    # lease; lease contract unchanged): fresh BIND1 or externally authenticated recovery, anchor-last order (Router.Host.dll held until
+    # it is the last deletion), PR8 schema-v1 receipt authenticated by a caller-owned trusted digest store, per-entry authorization via
+    # WindowsOwnedFile.DeleteOpenAuthorized, validator + validate-repo hook, stopped lease validator carry-over, docs and status sync.
+    [pscustomobject]@{
+        Name      = "LR15-PR8-COMPOSITION-UNINSTALL-INTEGRATION"
+        Base      = "9ab82293790904a0f5dfa60053e216d23180d04e"
+        Tip       = "5172d22b944531fed03fff67d21a716d15e41b60"
+        Artifacts = @(
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md",
+            "docs/MASTER_ROADMAP.md",
+            "docs/PROJECT_STATUS.md",
+            "docs/ROUTER_HOST_LIFECYCLE.md",
+            "docs/ROUTER_INSTALL_IDENTITY.md",
+            "docs/ROUTER_RELEASE_COMPOSITION.md",
+            "docs/ROUTER_RUNTIME_BINDING.md",
+            "docs/ROUTER_SAFE_UNINSTALL.md",
+            "docs/ROUTER_STOPPED_LEASE.md",
+            "docs/ROUTER_UNINSTALL_TRANSACTION.md",
+            "installer/scripts/router-safe-uninstall.ps1",
+            "installer/scripts/router-stopped-lease.cs",
+            "installer/scripts/router-stopped-lease.psm1",
+            "installer/scripts/router-uninstall-safety.cs",
+            "installer/scripts/router-uninstall-transaction.cs",
+            "tests/validate-repo.ps1",
+            "tests/validate-router-composition-uninstall.ps1",
+            "tests/validate-router-install-identity.ps1",
+            "tests/validate-router-release-composition.ps1",
+            "tests/validate-router-runtime-binding.ps1",
+            "tests/validate-router-stopped-lease.ps1")
+        Markers   = @{
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md" = "LR-15 status — Composition uninstall transaction (in review)"
+            "docs/MASTER_ROADMAP.md" = "PR8 组合包卸载事务（启动锚点最后删除、可信外部进度摘要、部分卸载恢复）"
+            "docs/PROJECT_STATUS.md" = "LR15-PR8-COMPOSITION-UNINSTALL-INTEGRATION"
+            "docs/ROUTER_HOST_LIFECYCLE.md" = "(ROUTER_UNINSTALL_TRANSACTION.md), which also never"
+            "docs/ROUTER_INSTALL_IDENTITY.md" = "transaction authenticates partial-uninstall recovery separately."
+            "docs/ROUTER_RELEASE_COMPOSITION.md" = "PR8 uninstall of a composition is the separate"
+            "docs/ROUTER_RUNTIME_BINDING.md" = "Composition uninstall goes through the"
+            "docs/ROUTER_SAFE_UNINSTALL.md" = "**Composition packages**"
+            "docs/ROUTER_STOPPED_LEASE.md" = "**Complete uninstall transaction**"
+            "docs/ROUTER_UNINSTALL_TRANSACTION.md" = "**Composition Uninstall Transaction v1.**"
+            "installer/scripts/router-safe-uninstall.ps1" = "function Invoke-RouterCompositionUninstall"
+            "installer/scripts/router-stopped-lease.cs" = "IRouterUninstallTransactionGuard"
+            "installer/scripts/router-stopped-lease.psm1" = "VerifyRecovery"
+            "installer/scripts/router-uninstall-safety.cs" = "internal static void DeleteOpenAuthorized("
+            "installer/scripts/router-uninstall-transaction.cs" = "public sealed class WindowsUninstallTransaction"
+            "tests/validate-repo.ps1" = "Router composition uninstall validation passed"
+            "tests/validate-router-composition-uninstall.ps1" = "COMPOSITION_UNINSTALL_SUMMARY"
+            "tests/validate-router-install-identity.ps1" = "composition_uninstall_runtime_unavailable"
+            "tests/validate-router-release-composition.ps1" = "composition_uninstall_runtime_unavailable"
+            "tests/validate-router-runtime-binding.ps1" = "composition_uninstall_runtime_unavailable"
+            "tests/validate-router-stopped-lease.ps1" = "bhfi_layout="
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
