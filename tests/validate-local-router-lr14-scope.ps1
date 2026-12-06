@@ -1440,6 +1440,26 @@ $script:RegisteredSlices = @(
             "tests/validate-router-stopped-lease.ps1" = "STOPPED_LEASE_SUMMARY"
         }
     }
+    # LR15-STOPPED-LEASE-REVIEW-FIX: a partially consumed stopped lease is no longer stop evidence (PR8 AssertStopped and
+    # WindowsOwnedFile.Delete refuse it; single consumption only), resource-only check, ancestor evidence, validator and docs.
+    [pscustomobject]@{
+        Name      = "LR15-STOPPED-LEASE-REVIEW-FIX"
+        Base      = "da9afebd6d2494aee99b1379ea2dac68cde7aa4b"
+        Tip       = "598a3a524aa54330d7e203e9397506d8b861d646"
+        Artifacts = @(
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md",
+            "docs/PROJECT_STATUS.md",
+            "docs/ROUTER_STOPPED_LEASE.md",
+            "installer/scripts/router-stopped-lease.cs",
+            "tests/validate-router-stopped-lease.ps1")
+        Markers   = @{
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md" = "only keeps holding the remaining resources"
+            "docs/PROJECT_STATUS.md" = "LR15-STOPPED-LEASE-REVIEW-FIX"
+            "docs/ROUTER_STOPPED_LEASE.md" = "Resource holding after a partial consumption"
+            "installer/scripts/router-stopped-lease.cs" = "VerifyCompleteInstallationLocked"
+            "tests/validate-router-stopped-lease.ps1" = "C5-5: the original PR8 WindowsOwnedFile.Delete refuses a partially consumed real lease"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
