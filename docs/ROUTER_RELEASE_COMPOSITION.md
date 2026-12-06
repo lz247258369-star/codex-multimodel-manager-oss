@@ -88,9 +88,11 @@ are preserved by removal plans. The exported API is still exactly
 `Install-RouterOwnedPackage`, `Get-RouterOwnedRemovalPlan` and
 `Uninstall-RouterOwnedPackage`.
 
-PR8 uninstall is **not** integrated: it still verifies its package root with the
-PR6-only verifier, so uninstalling a composition fails closed before any
-lifecycle lease is requested. No stopped lease exists.
+PR8 uninstall of a composition is the separate
+[uninstall transaction](ROUTER_UNINSTALL_TRANSACTION.md): it re-verifies this
+ledger through the trusted composition digest, never takes the PR6-only path,
+and requires a trusted guard and a caller-owned trusted digest store. The
+[stopped lease](ROUTER_STOPPED_LEASE.md) is not used to delete.
 
 ## What is and is not proven
 
@@ -111,7 +113,7 @@ not claimed.
 
 Custom `CODEX_HOME` disjointness (D5), the `InstallationId ↔ InstallRoot ↔ Host
 binary ↔ RuntimeDirectory ↔ process` binding and PR8 stopped lease, composition
-uninstall, upgrade/rollback, starting the Host from an installation, code
+uninstall (now implemented separately, see above), upgrade/rollback, starting the Host from an installation, code
 signing, and end-user first-install verifier bootstrap trust. The ledger
 reserves `router-host/Router.Host.exe` entry identity for the later binding.
 

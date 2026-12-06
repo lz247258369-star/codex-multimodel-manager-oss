@@ -9,12 +9,12 @@
 | 项 | 值 |
 |---|---|
 | 仓库 | `lz247258369-star/codex-multimodel-manager-oss`（公开，Apache-2.0；历史从一个脱敏导入提交开始，见 [OSS_GENESIS.md](OSS_GENESIS.md)） |
-| 最近核对日期 | 2026-12-06（LR15-STOPPED-LEASE-REVIEW-FIX） |
-| 最近核对的 `main` | `9882391b4c14c014931838e25d314db5200aee02`（Merge OSS PR #9，BIND2） |
-| 该 `main` 的 CI | Development Gate run `47339487042`：event = push，**success**：`development-gate` 作业（job `145063354605`） |
-| 当前阶段 | OSS 辅助建设阶段已结束（OSS-M1 … OSS-M4-3）；V1 产品主线：Release Composition 已完成；BIND1、BIND2 验收 PASS；**Stopped Lease 实现中** |
-| 当前任务 | LR15-STOPPED-LEASE-REVIEW-FIX（OSS PR #10 定向补强：部分消费后的租约不再通过 PR8 `AssertStopped`，只允许一次受控的同句柄删除；祖先目录固定补证；仍是 Draft PR，未进入 `main`；组合包正式卸载仍失败关闭） |
-| 下一项排定任务 | 项目经理验收 Stopped Lease；之后是 §1 第 3 项的其余部分，其中 PR8 组合包正式卸载集成必须先解决 Stopped Lease 的延期项（开工以项目经理下发的施工任务书为准） |
+| 最近核对日期 | 2026-12-06（LR15-PR8-COMPOSITION-UNINSTALL-INTEGRATION） |
+| 最近核对的 `main` | `9ab82293790904a0f5dfa60053e216d23180d04e`（Merge OSS PR #10，Stopped Lease） |
+| 该 `main` 的 CI | Development Gate run `47614145784`：event = push，**success**：`development-gate` 作业（job `145970333248`） |
+| 当前阶段 | OSS 辅助建设阶段已结束（OSS-M1 … OSS-M4-3）；V1 产品主线：Release Composition 已完成；BIND1、BIND2、Stopped Lease 验收 PASS；**PR8 组合包卸载事务实现中** |
+| 当前任务 | LR15-PR8-COMPOSITION-UNINSTALL-INTEGRATION（独立的组合包卸载事务：`Router.Host.dll` 作为启动锚点最后删除、可信外部进度摘要、部分卸载恢复、并发排斥；Stopped Lease 合约不变；Draft PR 验收中，未进入 `main`） |
+| 下一项排定任务 | 项目经理验收组合包卸载事务；之后是 §1 第 3 项的其余部分（升级 / 回滚等，开工以项目经理下发的施工任务书为准） |
 | 仓库内版本标识 | `manifest.json` = `3.8.0`，`CHANGELOG.md` 最新条目 = 3.8.0（2026-08-23） |
 
 `main` 的最新真实位置永远以 `git fetch origin` 后的 `origin/main` 为准；本表只记录最近一次核对的结果。
@@ -30,8 +30,8 @@
 | 1 | **Release Composition 迁移**：把私有 Draft #115 的已开发实现（PR6 发布包 + PR9 Host → 统一账本的组合包，PR7 所有权分派）作为普通 PR 重新应用到本仓库 | **已完成**：OSS PR #6 → `7f16627`，`main` CI 46332577247 成功 | — |
 | 2 | **BIND1 迁移**：只读的可信安装身份验证（`InstallationId ↔ InstallRoot ↔ PR7 所有权记录 ↔ 组合包外部摘要 ↔ 已安装 Router.Host.exe` 及其 Windows 文件身份），依赖 1 | **已完成**：OSS PR #7 → `6d744b7`（该 `main` 的 CI 46887570796 因 R-7 失败）；R-7 修复 OSS PR #8 → `5969f7d`，`main` CI 47017731495 成功；项目经理退出验收 PASS | — |
 | 3a | **BIND2**：只读的运行目录与 Host 进程身份绑定（`已验证安装 ↔ 已固定的 Router.Host.exe 及其 BIND1 原生身份 ↔ 实际 Host 进程 ↔ RuntimeDirectory 内核身份 ↔ PR10A 启动门`），时点观察，不是 stop proof、stopped lease 或卸载 / 升级 / 回滚授权 | **已完成**：OSS PR #9 → `9882391`，`main` CI 47339487042 成功；项目经理验收 PASS | — |
-| 3b | **Stopped Lease**：PR8 `IRouterLifecycleGuard` / `IStoppedRouterLease` 的安装级实现（复用 BIND1；完整 Host 文件集的独占写意图句柄作为当前停止与启动排斥证据）及 WindowsOwnedFile 层的租约句柄消费 | **实现中**：Draft PR，未进入 `main`。分项：完整安装租约 — 已实现；底层句柄消费 — 已实现（仅隔离 REAL 测试）；正式卸载集成 — 未开始；中断 / 部分卸载恢复 — 未开始（延期）；完整端到端验收 — 未进行 | 项目经理任务书 LR15-STOPPED-LEASE-IMPLEMENTATION、LR15-STOPPED-LEASE-REVIEW-FIX |
-| 3 | 安装、卸载（PR8 组合包正式卸载集成）、升级、回滚及 V1 其他剩余功能（按 MASTER_ROADMAP §4 与真实 Git 逐项确定） | 排定；stopped lease 见 3b，组合包卸载仍失败关闭 | 逐项任务书 |
+| 3b | **Stopped Lease**：PR8 `IRouterLifecycleGuard` / `IStoppedRouterLease` 的安装级实现（复用 BIND1；完整 Host 文件集的独占写意图句柄作为当前停止与启动排斥证据）及 WindowsOwnedFile 层的租约句柄消费 | **已完成**：OSS PR #10 → `9ab8229`，`main` CI 47614145784 成功；项目经理验收 PASS / CLOSED。租约本身不授权组合包卸载 | 项目经理任务书 LR15-STOPPED-LEASE-IMPLEMENTATION、LR15-STOPPED-LEASE-REVIEW-FIX |
+| 3 | 安装、卸载（PR8 组合包正式卸载集成）、升级、回滚及 V1 其他剩余功能（按 MASTER_ROADMAP §4 与真实 Git 逐项确定） | 组合包卸载事务实现中（Draft PR，未进入 `main`，见 3.4）；升级 / 回滚排定 | 逐项任务书（LR15-PR8-COMPOSITION-UNINSTALL-INTEGRATION 及其设计批准） |
 | 4 | 全功能回归、安全验收、真实环境验证、V1 发布审批 | 排定 | 老板审批 |
 
 来源：项目经理 OSS-M4-3 任务书（2026-11-26）锁定的路线：M4-3 完成后停止辅助工具扩张，恢复 V1 产品主线。这一顺序**不改变** MASTER_ROADMAP §2 中各条目的批准状态。
@@ -56,6 +56,7 @@
 | LR15-BIND1-OSS-MIGRATION | OSS PR #7 → `6d744b7` | 只读的可信安装身份验证（BIND1）以作者信息已去除的补丁重新应用；该 `main` 的 CI 因 R-7 失败，退出验收当时 BLOCKED；R-7 修复进入 `main` 后退出验收 PASS |
 | OSS-HOTFIX-R7-V4-STATE-RACE | OSS PR #8 → `5969f7d` | R-7 修复：V4 UI 验证的 Fake Control Plane 状态文件读写同步（只改测试与 Fixture）及 18 项回归；`main` CI 47017731495 成功 |
 | LR15-BIND2-RUNTIME-PROCESS-BINDING（含 REVIEW-FIX） | OSS PR #9 → `9882391` | 只读的运行目录与 Host 进程身份绑定（BIND2）：启动门内核持有者证明、OwnerRecord 严格校验、最终一致性；`main` CI 47339487042 成功 |
+| LR15-STOPPED-LEASE（含 REVIEW-FIX） | OSS PR #10 → `9ab8229` | 安装级 stopped lease：完整 Host 文件集的独占写意图句柄；单次句柄消费后进入 PartiallyConsumed、不再是停止证明；`main` CI 47614145784 成功 |
 
 ## 3. 模块完成情况
 
@@ -119,17 +120,17 @@
 | PR2–PR5（bootstrap + DeepSeek、能力诊断、apply_patch 兼容桥、Desktop namespace 识别） | ✅ | #90、#91、#92、#97 |
 | PR6 可验证发布包与来源证明 | ✅ | #98 |
 | PR7 安装所有权清单与卸载计划 | ✅ | #99 |
-| PR8 安全卸载执行器 | ✅（代码）/ **生产上不可执行**：编排未接入 stopped lease；对组合包失败关闭 | #100 |
+| PR8 安全卸载执行器 | ✅（代码）；PR6 路径不变；组合包改走独立卸载事务（见下），没有可信摘要存储时失败关闭 | #100 |
 | PR9 Router Host win-x64 发布包 | ✅（独立组件，**禁止直接安装**） | #101 |
 | PR10A Windows Host 启动协调门 | ✅ | #102 |
 | PR10B Host 生命周期控制器（Status / Start / Stop） | ✅ | #103；OSS PR #4 修复运行态状态文件替换竞态 |
 | **Release Composition**（PR6 包 + PR9 Host 统一账本、PR7 所有权分派） | ✅ | OSS PR #6 → `7f16627`，`main` CI 46332577247；`docs/ROUTER_RELEASE_COMPOSITION.md` |
 | **BIND1** 可信安装身份验证（只读；PR8 stopped lease 的前提之一） | ✅ | OSS PR #7 → `6d744b7`；`docs/ROUTER_INSTALL_IDENTITY.md`。合并时 `main` CI 46887570796 因 R-7 失败；R-7 修复后 `main` `5969f7d` 的 CI 47017731495 成功。验证结果不是 stop proof、stopped lease、卸载或执行授权 |
 | **BIND2** `RuntimeDirectory ↔ Host 进程身份`绑定（只读，时点观察） | ✅ | OSS PR #9 → `9882391`，`main` CI 47339487042 成功；`docs/ROUTER_RUNTIME_BINDING.md`。启动门证据为内核持有者 = 绑定进程（不是对象存在）；绑定结果不是 stop proof、stopped lease、卸载 / 升级 / 回滚或执行授权；同用户威胁模型不变；D5 未完成；R-8 未修复 |
-| PR8 stopped lease：完整安装租约 | 🟡 已实现，Draft PR 验收中，未进入 `main` | `docs/ROUTER_STOPPED_LEASE.md`。只支持完整、已验证的安装；证据是完整 Host 文件集的独占写意图句柄（受支持安装与正常启动路径），不证明所有相关进程已退出、不覆盖任意程序集加载、不等同 PR10B 停止证明；租约从不终止进程 |
-| PR8 stopped lease：WindowsOwnedFile 单次句柄消费 | 🟡 已实现（仅隔离 REAL 测试），Draft PR 验收中 | 路径版与句柄版共用同一安全链；删除前做完整安装的 `AssertStopped`；第一次消费后租约进入 PartiallyConsumed：只保留剩余资源，不再是任何停止证明，PR8 `AssertStopped` / `WindowsOwnedFile.Delete` 与第二次消费均拒绝 |
-| 部分卸载 / 中断恢复（PR8 进度收据与租约恢复、删除过程中的排斥连续性） | ⬜ 延期（开放卸载前必须解决） | `docs/ROUTER_STOPPED_LEASE.md` §Scope limits |
-| 组合包正式卸载集成与完整端到端验收 | ⬜（PR8 对组合包失败关闭；`router-safe-uninstall.ps1` 未接入租约） | `docs/ROUTER_RELEASE_COMPOSITION.md`、`docs/ROUTER_STOPPED_LEASE.md` |
+| PR8 stopped lease：完整安装租约 | ✅ OSS PR #10 → `9ab8229` | `docs/ROUTER_STOPPED_LEASE.md`。只支持完整、已验证的安装；证据是完整 Host 文件集的独占写意图句柄（受支持安装与正常启动路径），不证明所有相关进程已退出、不覆盖任意程序集加载、不等同 PR10B 停止证明；租约从不终止进程 |
+| PR8 stopped lease：WindowsOwnedFile 单次句柄消费 | ✅ OSS PR #10 → `9ab8229`（仅隔离 REAL 测试） | 路径版与句柄版共用同一安全链；删除前做完整安装的 `AssertStopped`；第一次消费后租约进入 PartiallyConsumed：只保留剩余资源，不再是任何停止证明，PR8 `AssertStopped` / `WindowsOwnedFile.Delete` 与第二次消费均拒绝 |
+| 部分卸载 / 中断恢复（PR8 进度收据经可信外部摘要认证、删除过程中的排斥连续性） | 🟡 已实现于组合包卸载事务，Draft PR 验收中，未进入 `main`；不宣称任意断电恢复 | `docs/ROUTER_UNINSTALL_TRANSACTION.md` |
+| 组合包正式卸载事务与隔离环境端到端验收 | 🟡 已实现，Draft PR 验收中，未进入 `main`：独立事务（不是租约、不放宽租约）；`Router.Host.dll` 最后删除，此前一直独占持有；删除后重现的文件只报告不删除；未做真实用户卸载 | `docs/ROUTER_UNINSTALL_TRANSACTION.md` |
 | 升级 / 回滚演练 | ⬜ | 路线图 LR-15 Definition of Done |
 | 代码签名、第三方证明、跨机器可复现构建 | ⬜ | 路线图 PR6 小节 |
 | 受支持 Windows 版本发布矩阵、干净机器安装测试 | ⬜ | 路线图 General release gate |

@@ -422,13 +422,32 @@ if (Test-Path -LiteralPath $stoppedLeaseValidator -PathType Leaf) {
     }
     finally { $ErrorActionPreference = $previousPreference }
     foreach ($line in $stoppedLeaseOutput) {
-        if ([string]$line -match '^STOPPED_LEASE_(SUMMARY|CLAIMS|DEFERRED|CLEANUP) ') { Write-Host ([string]$line) }
+        if ([string]$line -match '^STOPPED_LEASE_(SUMMARY|CLAIMS|DEFERRED|CLEANUP|ANCESTORS) ') { Write-Host ([string]$line) }
     }
     if ($stoppedLeaseExit -eq 0) { Add-Pass "Router stopped lease validation passed" }
     else { Add-Fail "Router stopped lease validation failed (exit $stoppedLeaseExit)"; Write-Host ($stoppedLeaseOutput | Out-String) }
 }
 else { Add-Fail "Missing required path: tests/validate-router-stopped-lease.ps1" }
 
+# LR15-PR8-COMPOSITION-UNINSTALL: the separate uninstall transaction (anchor last,
+# trusted external progress digest, recovery, concurrency) with one real Host publish,
+# real PR7 installations in isolated roots, Hosts stopped only through PR10B.
+$compositionUninstallValidator = Join-Path $RepositoryRoot "tests/validate-router-composition-uninstall.ps1"
+if (Test-Path -LiteralPath $compositionUninstallValidator -PathType Leaf) {
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $compositionUninstallOutput = & (Get-Process -Id $PID).Path -NoLogo -NoProfile -File $compositionUninstallValidator -RepositoryRoot $RepositoryRoot 2>&1
+        $compositionUninstallExit = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previousPreference }
+    foreach ($line in $compositionUninstallOutput) {
+        if ([string]$line -match '^COMPOSITION_UNINSTALL_(SUMMARY|CLAIMS|FEASIBILITY|TIMING|DIRECTORIES|CLEANUP) ') { Write-Host ([string]$line) }
+    }
+    if ($compositionUninstallExit -eq 0) { Add-Pass "Router composition uninstall validation passed" }
+    else { Add-Fail "Router composition uninstall validation failed (exit $compositionUninstallExit)"; Write-Host ($compositionUninstallOutput | Out-String) }
+}
+else { Add-Fail "Missing required path: tests/validate-router-composition-uninstall.ps1" }
 # PR10A reuses the existing Release Host build; only an isolated fixture is
 # compiled. Native concurrency is mandatory on the Windows Development Gate.
 $startupValidator = Join-Path $RepositoryRoot "tests/validate-router-host-startup-gate.ps1"

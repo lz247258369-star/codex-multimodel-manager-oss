@@ -8,8 +8,9 @@ param([string]$RepositoryRoot = (Get-Location).Path)
 # process that is refused simply exits by itself. No ACL is changed. [REAL] cases
 # run against actual Windows files, handles, sections and processes; [UNIT] cases
 # are static, input-validation or reflection fault-injection checks. Nothing is
-# mocked. Composition uninstall stays fail-closed; end-to-end uninstall and
-# partial-uninstall recovery are DEFERRED and never counted as PASS.
+# mocked. The lease never authorizes composition uninstall: that is the separate
+# LR15-PR8 uninstall transaction, validated end to end by
+# tests/validate-router-composition-uninstall.ps1, not by this lease validator.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $RepositoryRoot = (Resolve-Path -LiteralPath $RepositoryRoot).Path
@@ -67,7 +68,7 @@ Assert-True ($deleteBody.IndexOf('lease.AssertStopped();') -gt 0 -and $deleteBod
     $safetyText -notmatch 'SetFileInformationByHandle\([^,]+, (21|64)' -and $safetyText -notmatch 'new FileStream\(') '[UNIT] AssertStopped precedes FileDispositionInfo (class 4 only, no POSIX/Ex delete) and no stream owns a handle'
 Assert-True ($safetyText.Contains('IStoppedRouterLease') -and $safetyText.Contains('AcquireStopped(string installRoot, Guid installationId)')) '[UNIT] the PR8 lease contract is unchanged'
 $safeUninstall = Get-Content -LiteralPath (Join-Path $scripts 'router-safe-uninstall.ps1') -Raw
-Assert-True ($safeUninstall -notmatch '(?i)StoppedLease|DeleteOwned|SnapshotOwned') '[UNIT] S: the PR8 uninstall orchestration is not wired to the lease (composition uninstall stays closed)'
+Assert-True ($safeUninstall -notmatch '(?i)StoppedLease|DeleteOwned|SnapshotOwned') '[UNIT] S: the PR8 uninstall orchestration never deletes through the lease (composition uninstall uses the separate transaction)'
 $defaults = Get-Content -LiteralPath (Join-Path $RepositoryRoot 'local-router/config/router.defaults.json') -Raw | ConvertFrom-Json
 Assert-True ($defaults.mode -ceq 'direct' -and $defaults.local_router.enabled -eq $false) '[UNIT] R: checked-in defaults remain Direct Mode / Router disabled'
 
@@ -137,7 +138,12 @@ public static class LeaseTestNative {
     public static int HardLink(string link, string target) { return CreateHardLinkW(link, target, IntPtr.Zero) ? 0 : Marshal.GetLastWin32Error(); }
     public static int Move(string a, string b) { return MoveFileExW(a, b, 0) ? 0 : Marshal.GetLastWin32Error(); }
     public static int MoveReplace(string a, string b) { return MoveFileExW(a, b, 1) ? 0 : Marshal.GetLastWin32Error(); }
-    [StructLayout(LayoutKind.Sequential)] struct BHFI { public uint a; public long c, x, w; public uint v, sh, sl, l, ih, il; }
+    // Native BY_HANDLE_FILE_INFORMATION: FILETIME is two DWORDs (4-byte aligned), so the
+    // three timestamps are uint pairs; a long here would pad and shift every later field.
+    [StructLayout(LayoutKind.Sequential)] struct BHFI { public uint a, cl, ch, xl, xh, wl, wh, v, sh, sl, l, ih, il; }
+    public static string BhfiLayout() {
+        return Marshal.SizeOf(typeof(BHFI)) + ";v@" + Marshal.OffsetOf(typeof(BHFI), "v") + ";l@" + Marshal.OffsetOf(typeof(BHFI), "l") + ";il@" + Marshal.OffsetOf(typeof(BHFI), "il");
+    }
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandle(SafeFileHandle h, out BHFI i);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetFinalPathNameByHandleW(SafeFileHandle h, StringBuilder p, uint n, uint f);
     // Native identity of a directory (attribute-only open, all sharing: observes, never blocks).
@@ -153,6 +159,7 @@ public static class LeaseTestNative {
 '@
 }
 
+if ([LeaseTestNative]::BhfiLayout() -cne '52;v@28;l@40;il@48') { throw "test BY_HANDLE_FILE_INFORMATION layout is not the native one: $([LeaseTestNative]::BhfiLayout())" }
 $lease = $null
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('lr15-sl-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $null = New-Item -ItemType Directory -Path $temp
@@ -473,9 +480,11 @@ try {
     $ancestorErrors['replace_parent'] = [LeaseTestNative]::MoveReplace($decoy, $parent)
     if (Test-Path -LiteralPath $decoy) { Remove-Item -LiteralPath $decoy }
     $ancestorText = ($ancestorErrors.GetEnumerator() | ForEach-Object { "$($_.Key)=win32 $($_.Value)" }) -join ' '
-    Write-Host "STOPPED_LEASE_ANCESTORS $ancestorText"
     $hx = New-PrivateHome; $a = Start-Direct 'apphost' $hx $install; $o = Get-StartOutcome $a $hx
+    $leaseReverify = try { $lease.AssertStopped(); 'held' } catch { 'refused:' + $_.Exception.Message }
     $lease.AssertStopped()
+    $dirIdStable = ($parentId -ne '' -and [LeaseTestNative]::DirId($parent) -ceq $parentId -and [LeaseTestNative]::DirId($grand) -ceq $grandId)
+    $finalStable = ($finalBefore -ne '' -and [LeaseTestNative]::FinalPath($heldHandle) -ceq $finalBefore)
     Assert-True (@($ancestorErrors.Values | Where-Object { $_ -eq 0 }).Count -eq 0 -and $parentId -ne '' -and [LeaseTestNative]::DirId($parent) -ceq $parentId -and
         [LeaseTestNative]::DirId($grand) -ceq $grandId -and $finalBefore -ne '' -and [LeaseTestNative]::FinalPath($heldHandle) -ceq $finalBefore -and
         $lease.State -ceq 'Held' -and -not $o.ran) "[REAL] C6: the parent and grandparent of the install root cannot be renamed or replaced while held; their identity, the held file's final path and the lease are unchanged and no Host can run [$ancestorText; $($o.text)]"
@@ -486,7 +495,9 @@ try {
     $lease.Dispose()
     $o5 = Start-InstalledHost $home5 $install
     Assert-True ($o5.ExitCode -eq 0 -and [string]$o5.Result.state -ceq 'READY') '[REAL] O: after release a legitimate Host starts again through PR10B'
-    Assert-True ((Stop-InstalledHost $home5).ExitCode -eq 0) '[REAL] O: and stops gracefully'
+    $o5Stop = Stop-InstalledHost $home5
+    Assert-True ($o5Stop.ExitCode -eq 0) '[REAL] O: and stops gracefully'
+    Write-Host "STOPPED_LEASE_ANCESTORS $ancestorText native_dir_identity_stable=$dirIdStable held_file_final_path_stable=$finalStable lease_reverify=$leaseReverify held_start=$(if ($o.ran) { 'RAN' } else { 'refused' }) host_restart_after_release=$([string]$o5.Result.state)/exit$($o5.ExitCode) host_stop_after_restart=exit$($o5Stop.ExitCode) bhfi_layout=$([LeaseTestNative]::BhfiLayout())"
 
     # --- C6: the complete set is required (entry executable alone is not enough) -----------
     Assert-True ($leaseText.Contains('throw Refuse("stopped_lease_incomplete_set", "ledger Host set differs from the verified set")')) '[UNIT] C6: the lease refuses unless it covers exactly the ledger Host set'
@@ -610,9 +621,9 @@ Write-Output ('HELD ' + `$l.HostFileCount)
     $h8 = New-PrivateHome; $s8 = Start-InstalledHost $h8 $install
     Assert-True ($s8.ExitCode -eq 0 -and [string]$s8.Result.state -ceq 'READY' -and (Stop-InstalledHost $h8).ExitCode -eq 0) '[REAL] O: after the holder exited, a legitimate Host starts and stops again'
 
-    # --- S: composition uninstall still fails closed, even with a real guard ---------------
+    # --- S: composition uninstall is never granted by the lease alone ----------------------
     $beforeS = @(Get-ChildItem -LiteralPath $second.root -Recurse -File -Force).Count
-    Assert-Refused { Uninstall-RouterOwnedPackage -PackageRoot $composition -InstallRoot $second.root -ExpectedPackageSha256 $digest -ExpectedInstallationId $second.id -Execute -LifecycleGuard $guard -Confirm:$false } '[REAL] S: PR8 composition uninstall still fails closed with a real lease guard' ''
+    Assert-Refused { Uninstall-RouterOwnedPackage -PackageRoot $composition -InstallRoot $second.root -ExpectedPackageSha256 $digest -ExpectedInstallationId $second.id -Execute -LifecycleGuard $guard -Confirm:$false } '[REAL] S: PR8 composition uninstall with a real lease guard but no trusted digest store fails closed' 'composition_uninstall_digest_store_required'
     Assert-True (@(Get-ChildItem -LiteralPath $second.root -Recurse -File -Force).Count -eq $beforeS -and (Get-HeldCount $second) -eq 0) '[REAL] S: no installed file was removed and nothing stays held'
 
     # --- T: environment ---------------------------------------------------------------------
@@ -624,8 +635,8 @@ Write-Output ('HELD ' + `$l.HostFileCount)
     Assert-True (@(Get-TestHostProcesses).Count -eq $hostsBefore) '[REAL] every Host this run started has exited (graceful Stop or refused start); none was killed'
 
     $timer.Stop()
-    Write-Host 'STOPPED_LEASE_DEFERRED e2e_composition_uninstall=DEFERRED partial_uninstall_recovery=DEFERRED pr8_orchestration_handle_integration=DEFERRED concurrent_install_upgrade_restore=DEFERRED'
-    Write-Host 'STOPPED_LEASE_CLAIMS evidence=exclusive_write_intent_handles_on_complete_host_set pr10b_stop_proof=false all_processes_exited=false arbitrary_assembly_loading=not_covered partial_consumption=not_stop_evidence single_consumption_only=true kills=0 acl_changes=0 uninstall=fail-closed threat_model=same-user D5=not-claimed'
+    Write-Host 'STOPPED_LEASE_DEFERRED e2e_composition_uninstall=separate_transaction(validate-router-composition-uninstall) partial_uninstall_recovery=separate_transaction lease_deletion_authority=none upgrade_restore=DEFERRED'
+    Write-Host 'STOPPED_LEASE_CLAIMS evidence=exclusive_write_intent_handles_on_complete_host_set pr10b_stop_proof=false all_processes_exited=false arbitrary_assembly_loading=not_covered partial_consumption=not_stop_evidence single_consumption_only=true kills=0 acl_changes=0 lease_uninstall_authority=none threat_model=same-user D5=not-claimed'
     Write-Host "STOPPED_LEASE_SUMMARY PASS=$passes FAIL=$($failures.Count) real_cases=$($script:Real) unit_cases=$($script:Unit) WindowsNative=True real_host_publishes=1 real_host_starts=$($script:HostStarts) publish_seconds=$([int]$publishTimer.Elapsed.TotalSeconds) elapsed_seconds=$([int]$timer.Elapsed.TotalSeconds) mocks=0"
     if ($failures.Count) { exit 1 }
     Write-Host 'Router stopped lease validation PASSED'

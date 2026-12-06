@@ -203,9 +203,10 @@ exception message or Provider key is ever logged.
    lease. The installation-level lease now exists separately
    ([Router stopped lease](ROUTER_STOPPED_LEASE.md)); it never stops a Host, so
    a known running Host must still be stopped through this controller first.
-   PR8 orchestration is not wired to it, PR9 remains
-   `installation_permitted=false`, and composition uninstall keeps failing
-   closed. This controller is unchanged by BIND2 and the lease.
+   PR8 orchestration never deletes through it, PR9 remains
+   `installation_permitted=false`, and composition uninstall is the separate
+   [uninstall transaction](ROUTER_UNINSTALL_TRANSACTION.md), which also never
+   stops a Host. This controller is unchanged by BIND2 and the lease.
 2. **Remote or cross-user control.** The endpoint is loopback-host-local and
    current-user-only by construction. The pipe DACL is applied by
    `PipeOptions.CurrentUserOnly`; the controller verifies the endpoint file's

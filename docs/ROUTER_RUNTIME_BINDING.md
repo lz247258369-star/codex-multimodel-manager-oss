@@ -158,8 +158,9 @@ and the explicit non-authority flags `stop_proof`, `lease_granted`,
 
 **A runtime binding is not a stop proof, not a stopped lease and not uninstall,
 upgrade, rollback or execution authority.** A historical `STOPPED` state is
-never turned into a binding or a stop. PR8 still refuses composition uninstall,
-and passing a binding result as a lifecycle guard is refused.
+never turned into a binding or a stop. Composition uninstall goes through the
+separate [uninstall transaction](ROUTER_UNINSTALL_TRANSACTION.md), which does not
+consume a binding, and passing a binding result as a lifecycle guard is refused.
 
 ## Threat model and limits
 
@@ -176,7 +177,7 @@ and passing a binding result as a lifecycle guard is refused.
 - A binding is valid only for the moment it was observed. A later stopped
   lease, uninstall, upgrade or rollback must observe again under its own
   exclusion. The [stopped lease](ROUTER_STOPPED_LEASE.md) does not consume a
-  binding; uninstall, upgrade and rollback are not implemented.
+  binding; upgrade and rollback are not implemented.
 - Custom `CODEX_HOME` disjointness (**D5**) is **not** complete: BIND2 only
   refuses a CodexHome that overlaps the InstallRoot. Disjointness from other
   installations, roots and user data remains outstanding.
