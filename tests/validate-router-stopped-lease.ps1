@@ -56,6 +56,9 @@ Assert-True ($moduleText -notmatch '(?i)Set-Content|Out-File|WriteAll|Copy-Item|
 Assert-True ($leaseText -notmatch '(?i)TerminateProcess|CreateProcess|OpenProcess|SetFileInformationByHandle|SetFileAttributes|SetSecurityInfo|SetNamedSecurityInfo|SetKernelObjectSecurity|AdjustTokenPrivileges|DeleteFile|MoveFile|WriteFile|RandomAccess\.Write|SetLength|0x40000000|Process\.Kill|\.Kill\(') '[UNIT] lease native source has no terminate, spawn, write, truncate, attribute, ACL, privilege, rename or direct-delete primitive'
 Assert-True ($leaseText.Contains('internal const uint HostFileAccess = 0x80010002u;') -and ([regex]::Matches($leaseText, 'OpenExclusive\(')).Count -eq 1) '[UNIT] every Host file is opened exactly once through the PR8 exclusive open with GENERIC_READ|DELETE|FILE_WRITE_DATA'
 Assert-True ($leaseText -match 'private WindowsStoppedLease\(\) \{ \}' -and $leaseText -match 'internal static WindowsStoppedLease Acquire') '[UNIT] Q: a lease can only be created by verified acquisition'
+Assert-True ($leaseText.Contains('public void AssertStopped() { lock (sync) VerifyCompleteInstallationLocked(); }') -and
+    $leaseText -match 'if \(state == StatePartiallyConsumed\)\r?\n\s+throw new InvalidOperationException\("stopped_lease_partially_consumed' -and
+    ([regex]::Matches($leaseText, 'VerifyCompleteInstallationLocked\(\);')).Count -eq 4) '[UNIT] the PR8 AssertStopped and DeleteOwned require the complete installation (a partially consumed lease is refused first)'
 Assert-True ($safetyText.Contains('internal static string VerifyOpen(') -and $safetyText.Contains('internal static void DeleteOpen(') -and
     $safetyText -match 'using \(SafeFileHandle handle = Open\(path, false\)\)\s+return VerifyOpen\(handle, path, size, sha256\);' -and
     $safetyText -match 'using \(SafeFileHandle handle = Open\(path, true\)\)\s+DeleteOpen\(handle, path, size, sha256, expectedIdentity, lease\);') '[UNIT] path and handle versions share one verification chain (PR8 path API kept)'
@@ -133,6 +136,19 @@ public static class LeaseTestNative {
     public static void CloseSection(IntPtr s, IntPtr v) { if (v != IntPtr.Zero) UnmapViewOfFile(v); if (s != IntPtr.Zero) CloseHandle(s); }
     public static int HardLink(string link, string target) { return CreateHardLinkW(link, target, IntPtr.Zero) ? 0 : Marshal.GetLastWin32Error(); }
     public static int Move(string a, string b) { return MoveFileExW(a, b, 0) ? 0 : Marshal.GetLastWin32Error(); }
+    public static int MoveReplace(string a, string b) { return MoveFileExW(a, b, 1) ? 0 : Marshal.GetLastWin32Error(); }
+    [StructLayout(LayoutKind.Sequential)] struct BHFI { public uint a; public long c, x, w; public uint v, sh, sl, l, ih, il; }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandle(SafeFileHandle h, out BHFI i);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetFinalPathNameByHandleW(SafeFileHandle h, StringBuilder p, uint n, uint f);
+    // Native identity of a directory (attribute-only open, all sharing: observes, never blocks).
+    public static string DirId(string path) {
+        using (SafeFileHandle h = CreateFileW(path, 0x00100080u, 7, IntPtr.Zero, 3, 0x02200000u, IntPtr.Zero)) {
+            BHFI i; if (h.IsInvalid || !GetFileInformationByHandle(h, out i)) return "";
+            return i.v.ToString("x8") + ":" + i.ih.ToString("x8") + i.il.ToString("x8");
+        }
+    }
+    // Final path of an already-open handle (read-only observation).
+    public static string FinalPath(SafeFileHandle h) { StringBuilder b = new StringBuilder(32768); return GetFinalPathNameByHandleW(h, b, 32768, 0) == 0 ? "" : b.ToString(); }
 }
 '@
 }
@@ -440,6 +456,29 @@ try {
     Assert-True ($lease.State -ceq 'Held') '[REAL] N: the lease is still Held after every refused start'
     Assert-True ([LeaseTestNative]::Move($install.hostRoot, $install.hostRoot + '-moved') -ne 0 -and [LeaseTestNative]::Move($install.root, $install.root + '-moved') -ne 0 -and
         [LeaseTestNative]::Move((Join-Path $install.hostRoot 'config'), (Join-Path $install.hostRoot 'config-moved')) -ne 0) '[REAL] C6: the install root, Host directory and its subdirectory cannot be renamed or replaced while held'
+    # C6 ancestors: the ancestor pins are attribute-only and share DELETE, so they do not
+    # block anything themselves. Observe what Windows actually does to the parent and the
+    # grandparent of the install root (both inside this run's temp tree) while held.
+    $parent = Split-Path -Parent $install.root; $grand = Split-Path -Parent $parent
+    $parentId = [LeaseTestNative]::DirId($parent); $grandId = [LeaseTestNative]::DirId($grand)
+    $heldEntry = [CodexManager.Installation.WindowsStoppedLease].GetField('owned', [Reflection.BindingFlags]'NonPublic,Instance').GetValue($lease)[0]
+    $heldHandle = $heldEntry.GetType().GetField('Handle').GetValue($heldEntry)
+    $finalBefore = [LeaseTestNative]::FinalPath($heldHandle)
+    $ancestorErrors = [ordered]@{}
+    $ancestorErrors['rename_parent'] = [LeaseTestNative]::Move($parent, $parent + '-moved')
+    if ($ancestorErrors['rename_parent'] -eq 0) { $null = [LeaseTestNative]::Move($parent + '-moved', $parent) }
+    $ancestorErrors['rename_grandparent'] = [LeaseTestNative]::Move($grand, $grand + '-moved')
+    if ($ancestorErrors['rename_grandparent'] -eq 0) { $null = [LeaseTestNative]::Move($grand + '-moved', $grand) }
+    $decoy = New-Dir 'decoy'
+    $ancestorErrors['replace_parent'] = [LeaseTestNative]::MoveReplace($decoy, $parent)
+    if (Test-Path -LiteralPath $decoy) { Remove-Item -LiteralPath $decoy }
+    $ancestorText = ($ancestorErrors.GetEnumerator() | ForEach-Object { "$($_.Key)=win32 $($_.Value)" }) -join ' '
+    Write-Host "STOPPED_LEASE_ANCESTORS $ancestorText"
+    $hx = New-PrivateHome; $a = Start-Direct 'apphost' $hx $install; $o = Get-StartOutcome $a $hx
+    $lease.AssertStopped()
+    Assert-True (@($ancestorErrors.Values | Where-Object { $_ -eq 0 }).Count -eq 0 -and $parentId -ne '' -and [LeaseTestNative]::DirId($parent) -ceq $parentId -and
+        [LeaseTestNative]::DirId($grand) -ceq $grandId -and $finalBefore -ne '' -and [LeaseTestNative]::FinalPath($heldHandle) -ceq $finalBefore -and
+        $lease.State -ceq 'Held' -and -not $o.ran) "[REAL] C6: the parent and grandparent of the install root cannot be renamed or replaced while held; their identity, the held file's final path and the lease are unchanged and no Host can run [$ancestorText; $($o.text)]"
     $userFile = Join-Path $install.root 'user-notes.txt'; Set-Content -LiteralPath $userFile -Value 'user data'
     $lease.AssertStopped()
     Assert-True ($lease.State -ceq 'Held') '[REAL] a user file outside the Host tree does not break the lease (user files are preserved, not leased)'
@@ -518,20 +557,42 @@ class LeaseTestCountingLease : CodexManager.Installation.IStoppedRouterLease {
     Assert-Refused { $lease.DeleteOwned('router-host/Router.Host.exe', $exeEntry.size, $exeEntry.sha256, '00000000:0000000000000000') } '[REAL] C5: a wrong native identity refuses consumption' 'stopped_lease_consumption_mismatch'
     Assert-Refused { $lease.DeleteOwned('router-host/../router-install-ownership.json', 1, ('0' * 64), 'x') } '[REAL] C5: only owned Host files can be consumed' 'stopped_lease_not_owned'
     Assert-True ($lease.State -ceq 'Held' -and (Test-Path -LiteralPath $exeEntry.full_path)) '[REAL] C5: refused consumption keeps the file and the lease Held'
+    $pr8Assert = [CodexManager.Installation.IStoppedRouterLease].GetMethod('AssertStopped')
+    $null = $pr8Assert.Invoke($lease, @())
+    $lease.AssertCompleteInstallationStopped()
+    Assert-True ($lease.State -ceq 'Held') '[REAL] C5-1: a complete lease passes AssertStopped through the PR8 IStoppedRouterLease interface'
     $lease.DeleteOwned('router-host/Router.Host.exe', $exeEntry.size, $exeEntry.sha256, $exeEntry.file_identity)
-    Assert-True (-not (Test-Path -LiteralPath $exeEntry.full_path) -and $lease.IsPartiallyConsumed -and $lease.ConsumedCount -eq 1) '[REAL] C5: DeleteOwned deleted the entry through the SAME held handle (FileDispositionInfo)'
-    $lease.AssertStopped()
-    Assert-True ((Get-HeldCount $third) -eq ($hostCount - 1)) '[REAL] C7: every remaining Host file stays exclusively held after a consumption'
-    Assert-Refused { $lease.AssertCompleteInstallationStopped() } '[REAL] a partially consumed lease is not evidence that the complete installation is stopped' 'stopped_lease_partially_consumed'
-    Assert-Refused { $lease.DeleteOwned('router-host/Router.Host.exe', $exeEntry.size, $exeEntry.sha256, $exeEntry.file_identity) } '[REAL] C5: an entry cannot be consumed twice' 'stopped_lease_already_consumed'
+    Assert-True (-not (Test-Path -LiteralPath $exeEntry.full_path) -and $lease.IsPartiallyConsumed -and $lease.ConsumedCount -eq 1 -and $lease.State -ceq 'PartiallyConsumed') '[REAL] C5-2: the first DeleteOwned deleted the entry through the SAME held handle (FileDispositionInfo) and the lease is PartiallyConsumed'
+    Assert-Refused { $null = $pr8Assert.Invoke($lease, @()) } '[REAL] C5-3: after a consumption the PR8 IStoppedRouterLease.AssertStopped refuses (no complete-installation evidence)' 'stopped_lease_partially_consumed'
+    Assert-Refused { $lease.AssertCompleteInstallationStopped() } '[REAL] C5-4: a partially consumed lease is not evidence that the complete installation is stopped' 'stopped_lease_partially_consumed'
+    $pr8File = Join-Path (New-Dir 'q') 'disposable.bin'; [IO.File]::WriteAllBytes($pr8File, [byte[]](65..128)); $pr8Sha = Get-Sha $pr8File
+    $pr8Id = [CodexManager.Installation.WindowsOwnedFile]::Snapshot($pr8File, 64, $pr8Sha)
+    Assert-Refused { [CodexManager.Installation.WindowsOwnedFile]::Delete($pr8File, 64, $pr8Sha, $pr8Id, $lease) } '[REAL] C5-5: the original PR8 WindowsOwnedFile.Delete refuses a partially consumed real lease' 'stopped_lease_partially_consumed'
+    Assert-True ((Test-Path -LiteralPath $pr8File) -and (Get-Sha $pr8File) -ceq $pr8Sha -and [CodexManager.Installation.WindowsOwnedFile]::Snapshot($pr8File, 64, $pr8Sha) -ceq $pr8Id) '[REAL] C5-5: the disposable PR8 test file is intact (same bytes and identity)'
+    Assert-Refused { $lease.DeleteOwned('router-host/Router.Host.dll', $dllEntry.size, $dllEntry.sha256, $dllEntry.file_identity) } '[REAL] C5-6: a second consumption fails closed' 'stopped_lease_partially_consumed'
+    Assert-Refused { $lease.DeleteOwned('router-host/Router.Host.exe', $exeEntry.size, $exeEntry.sha256, $exeEntry.file_identity) } '[REAL] C5-6: an entry cannot be consumed twice' 'stopped_lease_partially_consumed'
+    Assert-True ((Test-Path -LiteralPath $dllEntry.full_path) -and [LeaseTestNative]::Probe($dllEntry.full_path, 0x80000000u, 7, $false) -eq 32 -and $lease.State -ceq 'PartiallyConsumed') '[REAL] C5-6: the refused second target is intact and still exclusively held'
+    $lease.VerifyRemainingResourcesHeld()
+    Assert-True ((Get-HeldCount $third) -eq ($hostCount - 1) -and $lease.State -ceq 'PartiallyConsumed') '[REAL] C7: every remaining Host file stays exclusively held after a consumption (resource check passes; it is not stop evidence)'
     Copy-Item -LiteralPath (Join-Path $install.hostRoot 'Router.Host.exe') -Destination $exeEntry.full_path; $testFiles.Add($exeEntry.full_path)
     $h7 = New-PrivateHome; $a = Start-Direct 'apphost' $h7 $third; $o = Get-StartOutcome $a $h7
     Assert-True (-not $o.ran) "[REAL] C7: a re-created entry executable cannot run the Host while the remaining set is held [$($o.text)]"
-    Assert-Refused { $lease.AssertStopped() } '[REAL] C7: a consumed path that reappears breaks the lease' 'stopped_lease_broken.*reappeared'
+    Assert-Refused { $lease.VerifyRemainingResourcesHeld() } '[REAL] C7: a consumed path that reappears breaks the lease' 'stopped_lease_broken.*reappeared'
+    Assert-Refused { $lease.AssertStopped() } '[REAL] C7: the broken partially consumed lease stays refused' 'stopped_lease_not_held: Broken'
     $lease.Dispose()
-    Assert-True ((Get-HeldCount $third) -eq 0) '[REAL] the consumed-then-broken lease released every remaining handle'
+    Assert-True ((Get-HeldCount $third) -eq 0 -and $lease.State -ceq 'Disposed') '[REAL] C5-8: Dispose of the consumed-then-broken lease released every remaining handle'
     Assert-Refused { $lease.DeleteOwned('router-host/Router.Host.dll', $dllEntry.size, $dllEntry.sha256, $dllEntry.file_identity) } '[REAL] a disposed lease refuses consumption' 'stopped_lease_not_held: Disposed'
     Assert-True (Test-Path -LiteralPath $dllEntry.full_path) '[REAL] Dispose never deletes an installation file'
+    # A partially consumed lease keeps detecting lost conditions (hard link to a held file).
+    $lease = Acquire $third
+    $lease.DeleteOwned('router-host/Router.Host.dll', $dllEntry.size, $dllEntry.sha256, $dllEntry.file_identity)
+    $lease.VerifyRemainingResourcesHeld()
+    $link3 = Join-Path $third.root 'alias-after-consumption.exe'; $testFiles.Add($link3)
+    $link3Error = [LeaseTestNative]::HardLink($link3, (Join-Path $third.hostRoot 'Router.Host.exe'))
+    Assert-Refused { $lease.VerifyRemainingResourcesHeld() } "[REAL] a hard link to a remaining held file breaks a partially consumed lease (win32 $link3Error)" 'stopped_lease_broken.*hard link'
+    $lease.Dispose()
+    if (Test-Path -LiteralPath $link3) { Remove-Item -LiteralPath $link3 }
+    Assert-True ((Get-HeldCount $third) -eq 0 -and $lease.State -ceq 'Disposed') '[REAL] C5-8: Dispose after a partial consumption releases every resource'
 
     # --- P: a lease holder that exits without Dispose releases everything (kernel) ---------
     $script:Counter++
@@ -564,7 +625,7 @@ Write-Output ('HELD ' + `$l.HostFileCount)
 
     $timer.Stop()
     Write-Host 'STOPPED_LEASE_DEFERRED e2e_composition_uninstall=DEFERRED partial_uninstall_recovery=DEFERRED pr8_orchestration_handle_integration=DEFERRED concurrent_install_upgrade_restore=DEFERRED'
-    Write-Host 'STOPPED_LEASE_CLAIMS evidence=exclusive_write_intent_handles_on_complete_host_set pr10b_stop_proof=false all_processes_exited=false arbitrary_assembly_loading=not_covered kills=0 acl_changes=0 uninstall=fail-closed threat_model=same-user D5=not-claimed'
+    Write-Host 'STOPPED_LEASE_CLAIMS evidence=exclusive_write_intent_handles_on_complete_host_set pr10b_stop_proof=false all_processes_exited=false arbitrary_assembly_loading=not_covered partial_consumption=not_stop_evidence single_consumption_only=true kills=0 acl_changes=0 uninstall=fail-closed threat_model=same-user D5=not-claimed'
     Write-Host "STOPPED_LEASE_SUMMARY PASS=$passes FAIL=$($failures.Count) real_cases=$($script:Real) unit_cases=$($script:Unit) WindowsNative=True real_host_publishes=1 real_host_starts=$($script:HostStarts) publish_seconds=$([int]$publishTimer.Elapsed.TotalSeconds) elapsed_seconds=$([int]$timer.Elapsed.TotalSeconds) mocks=0"
     if ($failures.Count) { exit 1 }
     Write-Host 'Router stopped lease validation PASSED'

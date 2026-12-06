@@ -117,7 +117,9 @@ namespace CodexManager.Installation
         private string ledgerSha256 = "";
         private string root = "", hostRoot = "";
         private Guid installationId;
-        private string state = "Acquiring";
+        private const string StateAcquiring = "Acquiring", StateHeld = "Held", StatePartiallyConsumed = "PartiallyConsumed",
+            StateBroken = "Broken", StateDisposed = "Disposed";
+        private string state = StateAcquiring;
         private string brokenReason = "";
 
         private WindowsStoppedLease() { }
@@ -128,8 +130,8 @@ namespace CodexManager.Installation
         public Guid InstallationId { get { return installationId; } }
         public int HostFileCount { get { return owned.Count; } }
         public int ConsumedCount { get { lock (sync) { int n = 0; foreach (Owned o in owned) if (o.Consumed) n++; return n; } } }
-        // After any consumption the lease only covers the files it still holds; it
-        // is then no longer evidence that the complete installation is stopped.
+        // After the first consumption the lease is PartiallyConsumed: it only holds
+        // the remaining resources and is no longer stop evidence of any kind.
         public bool IsPartiallyConsumed { get { return ConsumedCount > 0; } }
 
         private static Exception Refuse(string reason, string detail, Exception inner = null)
@@ -294,14 +296,14 @@ namespace CodexManager.Installation
                 }
 
                 // 5. Complete set and full re-verification under every handle.
-                lease.state = "Held";
-                lease.VerifyLocked();
+                lease.state = StateHeld;
+                lease.VerifyCompleteInstallationLocked();
                 return lease;
             }
             catch (Exception e)
             {
                 lease.ReleaseAll();
-                lease.state = "Disposed";
+                lease.state = StateDisposed;
                 if (e.Message.StartsWith("stopped_lease_refused: ", StringComparison.Ordinal)) throw;
                 throw Refuse("stopped_lease_verification_failed", e.Message, e);
             }
@@ -342,10 +344,12 @@ namespace CodexManager.Installation
             }
         }
 
-        // Full re-verification. Any lost condition breaks the lease permanently.
-        private void VerifyLocked()
+        // Re-verifies every resource the lease still holds (Held or PartiallyConsumed).
+        // This alone is NOT stop evidence. Any lost condition breaks the lease permanently.
+        private void VerifyHeldResourcesLocked()
         {
-            if (state != "Held") throw new InvalidOperationException("stopped_lease_not_held: " + state + (brokenReason.Length > 0 ? " (" + brokenReason + ")" : ""));
+            if (state != StateHeld && state != StatePartiallyConsumed)
+                throw new InvalidOperationException("stopped_lease_not_held: " + state + (brokenReason.Length > 0 ? " (" + brokenReason + ")" : ""));
             try
             {
                 foreach (Pin a in ancestors)
@@ -389,24 +393,36 @@ namespace CodexManager.Installation
             }
             catch (Exception e)
             {
-                state = "Broken";
+                state = StateBroken;
                 brokenReason = e.Message;
                 throw new InvalidOperationException("stopped_lease_broken: " + e.Message, e);
             }
         }
 
-        // PR8 contract: every call re-proves the installation is held stopped.
-        public void AssertStopped() { lock (sync) VerifyLocked(); }
-
-        // Whole-installation evidence: additionally requires that nothing was consumed.
-        public void AssertCompleteInstallationStopped()
+        // Complete-installation stop evidence: the lease must still hold the WHOLE
+        // verified Host set. A partially consumed lease is refused before anything
+        // else, so it can never authorize a PR8 deletion again.
+        private void VerifyCompleteInstallationLocked()
         {
-            lock (sync)
-            {
-                VerifyLocked();
-                foreach (Owned o in owned) if (o.Consumed) throw new InvalidOperationException("stopped_lease_partially_consumed");
-            }
+            if (state == StatePartiallyConsumed)
+                throw new InvalidOperationException("stopped_lease_partially_consumed: the lease no longer holds the complete installation and is not stop evidence");
+            if (state != StateHeld)
+                throw new InvalidOperationException("stopped_lease_not_held: " + state + (brokenReason.Length > 0 ? " (" + brokenReason + ")" : ""));
+            foreach (Owned o in owned)
+                if (o.Consumed) throw new InvalidOperationException("stopped_lease_partially_consumed: consumed entry while Held");
+            VerifyHeldResourcesLocked();
         }
+
+        // PR8 IStoppedRouterLease contract: complete-installation stop evidence only.
+        public void AssertStopped() { lock (sync) VerifyCompleteInstallationLocked(); }
+
+        // Same evidence under an explicit name.
+        public void AssertCompleteInstallationStopped() { lock (sync) VerifyCompleteInstallationLocked(); }
+
+        // Resource check only (also after a partial consumption): re-proves the
+        // remaining held handles, directories, ledger and that consumed paths have
+        // not reappeared. It is NOT stop evidence and authorizes nothing.
+        public void VerifyRemainingResourcesHeld() { lock (sync) VerifyHeldResourcesLocked(); }
 
         private Owned Find(string relativePath)
         {
@@ -419,21 +435,23 @@ namespace CodexManager.Installation
         {
             lock (sync)
             {
-                VerifyLocked();
+                VerifyHeldResourcesLocked();
                 Owned o = Find(relativePath);
                 if (o.Consumed) throw new InvalidOperationException("stopped_lease_already_consumed: " + relativePath);
                 return WindowsOwnedFile.VerifyOpen(o.Handle, o.Full, o.Size, o.Sha256);
             }
         }
 
-        // Deletes one owned Host file through the SAME handle the lease holds: no
-        // path re-open, no hash or identity skip, AssertStopped immediately before
-        // FileDispositionInfo. The caller's ledger values must equal the lease's.
+        // Deletes ONE owned Host file through the SAME handle the lease holds: no
+        // path re-open, no hash or identity skip, AssertStopped (complete set)
+        // immediately before FileDispositionInfo. The caller's ledger values must
+        // equal the lease's. Only a complete lease can consume, so a second
+        // consumption is refused (no multi-file uninstall transaction).
         public void DeleteOwned(string relativePath, long size, string sha256, string expectedIdentity)
         {
             lock (sync)
             {
-                VerifyLocked();
+                VerifyCompleteInstallationLocked();
                 Owned o = Find(relativePath);
                 if (o.Consumed) throw new InvalidOperationException("stopped_lease_already_consumed: " + relativePath);
                 if (size != o.Size || !string.Equals(sha256, o.Sha256, StringComparison.Ordinal) || !string.Equals(expectedIdentity, o.Identity, StringComparison.Ordinal))
@@ -441,14 +459,15 @@ namespace CodexManager.Installation
                 try { WindowsOwnedFile.DeleteOpen(o.Handle, o.Full, o.Size, o.Sha256, o.Identity, this); }
                 catch (Exception e)
                 {
-                    if (state == "Held") { state = "Broken"; brokenReason = "consumption failed: " + e.Message; }
+                    if (state == StateHeld) { state = StateBroken; brokenReason = "consumption failed: " + e.Message; }
                     throw new InvalidOperationException("stopped_lease_broken: consumption failed: " + e.Message, e);
                 }
                 o.Handle.Dispose();
                 o.Consumed = true;
+                state = StatePartiallyConsumed;
                 if (File.Exists(o.Full) || Directory.Exists(o.Full))
                 {
-                    state = "Broken"; brokenReason = "deletion did not complete: " + relativePath;
+                    state = StateBroken; brokenReason = "deletion did not complete: " + relativePath;
                     throw new InvalidOperationException("stopped_lease_broken: " + brokenReason);
                 }
             }
@@ -468,9 +487,9 @@ namespace CodexManager.Installation
         {
             lock (sync)
             {
-                if (state == "Disposed") return;
+                if (state == StateDisposed) return;
                 ReleaseAll();
-                state = "Disposed";
+                state = StateDisposed;
             }
         }
     }

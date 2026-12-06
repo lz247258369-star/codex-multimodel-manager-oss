@@ -54,20 +54,29 @@ and ports are not used as evidence.
 
 ## States
 
-`Acquiring → Held → (Broken) → Disposed`.
+`Acquiring → Held → (PartiallyConsumed) → (Broken) → Disposed`.
 
 - **Held** only after every check above passed and a full re-verification
   succeeded with all handles held. A partial acquisition releases every handle
-  it took and grants nothing.
-- **AssertStopped** re-runs the full verification (ancestors, directories,
-  ledger bytes and identity, every held handle's identity, path, links, reparse
-  state, size and SHA-256, the Host tree contents, consumed paths absent).
+  it took and grants nothing. Only a Held lease is stop evidence.
+- **AssertStopped** (the PR8 `IStoppedRouterLease` method) and its explicit
+  alias `AssertCompleteInstallationStopped()` require the **complete**
+  installation: the state must be Held and nothing may have been consumed; then
+  the full verification re-runs (ancestors, directories, ledger bytes and
+  identity, every held handle's identity, path, links, reparse state, size and
+  SHA-256, the Host tree contents).
+- **PartiallyConsumed** after the first successful `DeleteOwned`. It is
+  permanent and is **not stop evidence of any kind**: `AssertStopped` and
+  `AssertCompleteInstallationStopped` refuse with
+  `stopped_lease_partially_consumed`, so the PR8 `WindowsOwnedFile.Delete` path
+  refuses such a lease before deleting anything, and every further
+  `DeleteOwned` is refused too.
 - **Broken** on any lost condition (for example a hard link created to a held
-  file, a file added to the Host tree, a closed handle, a reappeared path). It is
-  permanent: every later `AssertStopped` and consumption is refused.
-- **Dispose** is idempotent, releases only this lease's handles (a Broken lease
-  too), never deletes a file, and a holder process that exits without Dispose
-  releases everything through the kernel.
+  file, a file added to the Host tree, a closed handle, a reappeared consumed
+  path). It is permanent: every later check and consumption is refused.
+- **Dispose** is idempotent, releases only this lease's handles (Held,
+  PartiallyConsumed or Broken), never deletes a file, and a holder process that
+  exits without Dispose releases everything through the kernel.
 
 Handle exclusion does not prevent every file-system change: the PoC and the
 validator show that a hard link and a new file in a held directory can still be
@@ -81,14 +90,28 @@ SHA-256 read through the caller's handle (no stream owns the handle), identity
 again, `AssertStopped`, then `FileDispositionInfo` (class 4 only; no POSIX or
 forced delete). The handle versions are `internal`, so only the lease uses them.
 
-The lease exposes controlled consumption on its own handles:
-`SnapshotOwned(relativePath)` and `DeleteOwned(relativePath, size, sha256,
-identity)`; the caller's values must equal the lease's verified ledger values.
-After the first consumption `IsPartiallyConsumed` is true:
-`AssertStopped` then proves only that the **remaining** set is held and consumed
-paths have not reappeared, and `AssertCompleteInstallationStopped()` refuses
-(`stopped_lease_partially_consumed`). A partially consumed lease is never
-evidence for the complete installation.
+Four things are deliberately kept apart:
+
+1. **Complete-installation stopped lease** — a Held lease. Only this is stop
+   evidence (`AssertStopped`, `AssertCompleteInstallationStopped`) and only this
+   can authorize a PR8 deletion.
+2. **Low-level single handle consumption** — `DeleteOwned(relativePath, size,
+   sha256, identity)` deletes **one** owned Host file through the handle the
+   lease already holds, after a complete-installation `AssertStopped`
+   immediately before the disposition. The caller's values must equal the
+   lease's verified ledger values. `SnapshotOwned(relativePath)` re-proves an
+   owned file on its held handle and authorizes nothing.
+3. **Resource holding after a partial consumption** — a PartiallyConsumed lease
+   keeps holding the remaining Host files, directories, ancestors and ledger, so
+   the remaining set stays exclusive until Dispose.
+   `VerifyRemainingResourcesHeld()` re-proves those resources and that consumed
+   paths have not reappeared (a lost condition still breaks the lease). It is a
+   resource check only: it is not stop evidence, is not part of
+   `IStoppedRouterLease` and authorizes nothing. A second consumption and every
+   PR8 deletion are refused.
+4. **Future complete uninstall transaction** — not implemented (see deferred
+   work below). There is no multi-file consumption, no progress receipt and no
+   recovery.
 
 `router-safe-uninstall.ps1` (the PR8 orchestration) is unchanged and is not
 wired to the lease; composition uninstall still fails closed.
@@ -116,6 +139,12 @@ The lease must be compiled together with the PR8 helper. Import
   uninstall has no restart race.
 - The lease covers the Host files of the ledger only. Non-Host owned files and
   user files in the install root are neither leased nor changed.
+- Ancestors above the install root are pinned attribute-only with full sharing,
+  so the pins themselves block nothing; renaming or replacing them is refused by
+  Windows because files below them are open (the validator records the actual
+  Win32 results for the parent and grandparent, the unchanged directory
+  identities, the unchanged final path of a held file and a refused start). This
+  is observed NTFS behaviour for local volumes, not an ACL or a new mechanism.
 - Same-user threat model unchanged; custom `CODEX_HOME` disjointness (D5) is not
   needed by and not claimed by the lease. Windows x64 only.
 

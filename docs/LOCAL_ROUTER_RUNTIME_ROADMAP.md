@@ -608,8 +608,9 @@ installations and start paths this is the current-stop and start-exclusion
 evidence; it does not prove that every related process exited, does not cover
 arbitrary assembly loading, is not a PR10B stop proof and never stops a Host.
 `WindowsOwnedFile` gains an internal handle chain shared with its path API so
-the lease can consume its own handles; a partially consumed lease is not
-evidence for the whole installation. `router-safe-uninstall.ps1` is not wired
+the lease can delete one owned file through its own handle; after that the
+lease is PartiallyConsumed, only keeps holding the remaining resources and is
+refused as stop evidence by PR8 `AssertStopped` (no second consumption). `router-safe-uninstall.ps1` is not wired
 to the lease and composition uninstall still fails closed. Status:
 installation lease implemented; low-level handle consumption implemented and
 validated only in isolated tests; uninstall integration, interruption and
