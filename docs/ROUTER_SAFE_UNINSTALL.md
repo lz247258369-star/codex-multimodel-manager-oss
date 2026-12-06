@@ -31,6 +31,12 @@ The caller adapter is trusted executable integration code, not user-editable
 proof. Fake adapters are used only by the isolated tests. Implementing Host
 lifecycle integration is a separate authorized task, not a PR8 bypass flag.
 
+LR-15 later added an installation-level guard
+([Router stopped lease](ROUTER_STOPPED_LEASE.md)) and an internal handle chain
+in `WindowsOwnedFile` shared by the path and lease-handle versions. This
+orchestration is not wired to it: composition uninstall still fails closed and
+the public `Snapshot`/`Delete` contract is unchanged.
+
 ## File deletion boundary
 
 Every invocation re-verifies the trusted PR6 package and PR7 ownership schema,

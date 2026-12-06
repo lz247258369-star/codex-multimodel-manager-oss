@@ -1402,6 +1402,64 @@ $script:RegisteredSlices = @(
             "tests/validate-router-runtime-binding.ps1" = "# --- X: two live Hosts of the same installation (cross-directory confusion) -----"
         }
     }
+    # LR15-STOPPED-LEASE-IMPLEMENTATION: installation-level stopped lease (PR8 IRouterLifecycleGuard) for a complete, verified
+    # composition installation: exclusive write-intent handles on the complete Host set as current-stop and start-exclusion evidence,
+    # WindowsOwnedFile internal handle chain for lease-handle consumption, validator, validate-repo hook, docs and status sync.
+    # No Host, OwnerRecord, PR10A/PR10B or safe-uninstall orchestration change; composition uninstall still fails closed.
+    [pscustomobject]@{
+        Name      = "LR15-STOPPED-LEASE-IMPLEMENTATION"
+        Base      = "9882391b4c14c014931838e25d314db5200aee02"
+        Tip       = "18b47fa47edf99a3dc332a9b73adca659a1d9637"
+        Artifacts = @(
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md",
+            "docs/MASTER_ROADMAP.md",
+            "docs/PROJECT_STATUS.md",
+            "docs/ROUTER_HOST_LIFECYCLE.md",
+            "docs/ROUTER_INSTALL_IDENTITY.md",
+            "docs/ROUTER_RUNTIME_BINDING.md",
+            "docs/ROUTER_SAFE_UNINSTALL.md",
+            "docs/ROUTER_STOPPED_LEASE.md",
+            "installer/scripts/router-stopped-lease.cs",
+            "installer/scripts/router-stopped-lease.psm1",
+            "installer/scripts/router-uninstall-safety.cs",
+            "tests/validate-repo.ps1",
+            "tests/validate-router-stopped-lease.ps1")
+        Markers   = @{
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md" = "LR-15 status — Stopped lease (in review)"
+            "docs/MASTER_ROADMAP.md" = "PR8 stopped lease（完整安装租约 + WindowsOwnedFile 句柄级消费）"
+            "docs/PROJECT_STATUS.md" = "LR15-STOPPED-LEASE-IMPLEMENTATION"
+            "docs/ROUTER_HOST_LIFECYCLE.md" = "This controller is unchanged by BIND2 and the lease."
+            "docs/ROUTER_INSTALL_IDENTITY.md" = "reuses a fresh result of this"
+            "docs/ROUTER_RUNTIME_BINDING.md" = "does not consume a"
+            "docs/ROUTER_SAFE_UNINSTALL.md" = "LR-15 later added an installation-level guard"
+            "docs/ROUTER_STOPPED_LEASE.md" = "# Router stopped lease (LR-15)"
+            "installer/scripts/router-stopped-lease.cs" = "WindowsStoppedLease"
+            "installer/scripts/router-stopped-lease.psm1" = "New-RouterStoppedLeaseGuard"
+            "installer/scripts/router-uninstall-safety.cs" = "internal static void DeleteOpen("
+            "tests/validate-repo.ps1" = "Router stopped lease validation passed"
+            "tests/validate-router-stopped-lease.ps1" = "STOPPED_LEASE_SUMMARY"
+        }
+    }
+    # LR15-STOPPED-LEASE-REVIEW-FIX: a partially consumed stopped lease is no longer stop evidence (PR8 AssertStopped and
+    # WindowsOwnedFile.Delete refuse it; single consumption only), resource-only check, ancestor evidence, validator and docs.
+    [pscustomobject]@{
+        Name      = "LR15-STOPPED-LEASE-REVIEW-FIX"
+        Base      = "da9afebd6d2494aee99b1379ea2dac68cde7aa4b"
+        Tip       = "598a3a524aa54330d7e203e9397506d8b861d646"
+        Artifacts = @(
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md",
+            "docs/PROJECT_STATUS.md",
+            "docs/ROUTER_STOPPED_LEASE.md",
+            "installer/scripts/router-stopped-lease.cs",
+            "tests/validate-router-stopped-lease.ps1")
+        Markers   = @{
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md" = "only keeps holding the remaining resources"
+            "docs/PROJECT_STATUS.md" = "LR15-STOPPED-LEASE-REVIEW-FIX"
+            "docs/ROUTER_STOPPED_LEASE.md" = "Resource holding after a partial consumption"
+            "installer/scripts/router-stopped-lease.cs" = "VerifyCompleteInstallationLocked"
+            "tests/validate-router-stopped-lease.ps1" = "C5-5: the original PR8 WindowsOwnedFile.Delete refuses a partially consumed real lease"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
