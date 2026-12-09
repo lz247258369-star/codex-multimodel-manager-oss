@@ -44,16 +44,26 @@ namespace CodexManager.Installation
     // The trusted lifecycle coordinator PR8 expects. The verifier must perform a
     // fresh BIND1 verification; router-stopped-lease.psm1 binds it to
     // Get-RouterVerifiedInstallIdentity.
-    public sealed class WindowsStoppedLeaseGuard : IRouterLifecycleGuard
+    public sealed class WindowsStoppedLeaseGuard : IRouterLifecycleGuard, IRouterUninstallTransactionGuard
     {
         // (compositionRoot, expectedCompositionSha256, installRoot, installationId)
         private readonly Func<string, string, string, Guid, StoppedLeaseIdentity> verifier;
+        // LR15-PR8-COMPOSITION-UNINSTALL partial-uninstall identity (PR7 + composition chain):
+        // (compositionRoot, expectedCompositionSha256, installRoot, installationId, authenticated
+        // original ownership JSON, exact authorized missing set). Null: recovery is refused.
+        private readonly Func<string, string, string, Guid, string, string[], bool> recoveryVerifier;
         private readonly string compositionRoot, compositionSha256;
 
         public WindowsStoppedLeaseGuard(Func<string, string, string, Guid, StoppedLeaseIdentity> verifier,
             string compositionRoot, string expectedCompositionSha256)
+            : this(verifier, null, compositionRoot, expectedCompositionSha256) { }
+
+        public WindowsStoppedLeaseGuard(Func<string, string, string, Guid, StoppedLeaseIdentity> verifier,
+            Func<string, string, string, Guid, string, string[], bool> recoveryVerifier,
+            string compositionRoot, string expectedCompositionSha256)
         {
             if (verifier == null) throw new ArgumentNullException("verifier");
+            this.recoveryVerifier = recoveryVerifier;
             if (string.IsNullOrEmpty(compositionRoot)) throw new ArgumentException("stopped_lease_input_invalid: composition root");
             if (expectedCompositionSha256 == null || !Regex.IsMatch(expectedCompositionSha256, "^[0-9a-f]{64}$"))
                 throw new ArgumentException("stopped_lease_input_invalid: expected composition digest");
@@ -70,6 +80,19 @@ namespace CodexManager.Installation
             catch (Exception e) { throw new InvalidOperationException("stopped_lease_refused: stopped_lease_identity_unverified: " + e.Message, e); }
             if (identity == null) throw new InvalidOperationException("stopped_lease_refused: stopped_lease_identity_unverified");
             return WindowsStoppedLease.Acquire(identity, installRoot, installationId, compositionSha256);
+        }
+
+        // A separate uninstall transaction (never a stopped lease): every call runs a FRESH BIND1
+        // (complete installation) or the PR7/composition recovery chain (partial uninstall).
+        public WindowsUninstallTransaction BeginUninstall(string installRoot, Guid installationId, string packageSha256, string digestStoreDirectory)
+        {
+            if (!string.Equals(packageSha256, compositionSha256, StringComparison.Ordinal))
+                throw new InvalidOperationException("uninstall_transaction_refused: uninstall_identity_mismatch: package digest differs from the guard's trusted composition");
+            Func<StoppedLeaseIdentity> fresh = () => verifier(compositionRoot, compositionSha256, installRoot, installationId);
+            Func<string, string[], bool> recovery = null;
+            if (recoveryVerifier != null)
+                recovery = (ownershipJson, missing) => recoveryVerifier(compositionRoot, compositionSha256, installRoot, installationId, ownershipJson, missing);
+            return WindowsUninstallTransaction.Begin(installRoot, installationId, compositionSha256, digestStoreDirectory, fresh, recovery);
         }
     }
 

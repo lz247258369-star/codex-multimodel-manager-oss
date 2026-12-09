@@ -242,8 +242,8 @@ try {
     $before = Get-TreeHash $install.root
     $guard = [Bind1Guard]::new()
     $case = @{ PackageRoot = $composition; InstallRoot = $install.root; ExpectedPackageSha256 = $digest; ExpectedInstallationId = $install.id }
-    Assert-Refused { Uninstall-RouterOwnedPackage @case -Execute -Confirm:$false -LifecycleGuard $guard } '[REAL] PR8 still refuses composition uninstall' 'PR6 package verification failed'
-    Assert-Refused { Uninstall-RouterOwnedPackage @case -Execute -Confirm:$false -LifecycleGuard $withUser } '[REAL] a verified identity is not accepted as a lifecycle lease' 'PR6 package verification failed|lease'
+    Assert-Refused { Uninstall-RouterOwnedPackage @case -Execute -Confirm:$false -LifecycleGuard $guard } '[REAL] PR8 refuses composition uninstall in a session without the uninstall transaction runtime (no lease or PR6 fallback)' 'composition_uninstall_runtime_unavailable'
+    Assert-Refused { Uninstall-RouterOwnedPackage @case -Execute -Confirm:$false -LifecycleGuard $withUser } '[REAL] a verified identity is not accepted as a lifecycle lease' 'composition_uninstall_runtime_unavailable|lease'
     Assert-True ($guard.Acquired -eq 0 -and (Get-TreeHash $install.root) -ceq $before -and -not (Test-Path -LiteralPath (Join-Path $install.root 'router-uninstall-progress.json'))) '[REAL] no lease requested and no installed byte changed'
     # A PR6 installation reaches PR8's guard check, so the type refusal is real.
     $pr6Install = Join-Path (New-Dir 'i') 'install'

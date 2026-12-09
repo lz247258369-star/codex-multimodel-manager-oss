@@ -531,9 +531,9 @@ Write-Output ('RESULT ' + (@{ instances = `$own.Count; ok = (`$v.release.package
     $before = Get-TreeHash $installRoot
     $guard = [Lr15CompositionGuard]::new()
     $case = @{ PackageRoot = $composition; InstallRoot = $installRoot; ExpectedPackageSha256 = $digest; ExpectedInstallationId = [guid]$install.installation_id }
-    Assert-Refused { Uninstall-RouterOwnedPackage @case } 'Y composition uninstall dry run refused (no composition uninstall integration)' 'PR6 package verification failed'
-    Assert-Refused { Uninstall-RouterOwnedPackage @case -Execute -WhatIf } 'Y composition uninstall -WhatIf refused' 'PR6 package verification failed'
-    Assert-Refused { Uninstall-RouterOwnedPackage @case -Execute -Confirm:$false -LifecycleGuard $guard } 'Y composition uninstall execution refused' 'PR6 package verification failed'
+    Assert-Refused { Uninstall-RouterOwnedPackage @case } 'Y composition uninstall dry run refused without the uninstall transaction runtime (never the PR6 path)' 'composition_uninstall_runtime_unavailable'
+    Assert-Refused { Uninstall-RouterOwnedPackage @case -Execute -WhatIf } 'Y composition uninstall -WhatIf refused without the transaction runtime' 'composition_uninstall_runtime_unavailable'
+    Assert-Refused { Uninstall-RouterOwnedPackage @case -Execute -Confirm:$false -LifecycleGuard $guard } 'Y composition uninstall execution refused without the transaction runtime' 'composition_uninstall_runtime_unavailable'
     Assert-True ($guard.Acquired -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $installRoot 'router-uninstall-progress.json')) -and (Get-TreeHash $installRoot) -ceq $before) 'Y no lease requested, no progress receipt, every installed byte intact'
 
     # --- Z: Direct Mode and user state ------------------------------------------

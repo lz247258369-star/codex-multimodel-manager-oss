@@ -610,13 +610,33 @@ arbitrary assembly loading, is not a PR10B stop proof and never stops a Host.
 `WindowsOwnedFile` gains an internal handle chain shared with its path API so
 the lease can delete one owned file through its own handle; after that the
 lease is PartiallyConsumed, only keeps holding the remaining resources and is
-refused as stop evidence by PR8 `AssertStopped` (no second consumption). `router-safe-uninstall.ps1` is not wired
-to the lease and composition uninstall still fails closed. Status:
-installation lease implemented; low-level handle consumption implemented and
-validated only in isolated tests; uninstall integration, interruption and
-partial-uninstall recovery and end-to-end acceptance not started (deferred).
+refused as stop evidence by PR8 `AssertStopped` (no second consumption). `router-safe-uninstall.ps1` never deletes
+through the lease. Status: merged (OSS PR #10, `9ab8229`); installation lease
+implemented; low-level handle consumption validated only in isolated tests.
+Uninstall integration and recovery are the separate transaction below.
 D5 and upgrade/rollback remain outstanding. See
 [Router stopped lease](ROUTER_STOPPED_LEASE.md).
+
+### LR-15 status — Composition uninstall transaction (in review)
+
+PR8 uninstall of a composition is a separate `WindowsUninstallTransaction`
+opened by the trusted guard (`IRouterUninstallTransactionGuard.BeginUninstall`).
+It is not a stopped lease and does not relax one. Fresh BIND1 (or, for a
+partial uninstall, the externally authenticated original receipt plus the
+composition and PR7 chain over exactly the authorized missing set) is its
+claim; it then holds every owned file, the ledger, the receipt and every owned
+directory itself, re-verifies with graded checks before each deletion, and
+deletes in a fixed anchor-last order: non-Host files, Host files except
+`Router.Host.dll`, the ownership ledger, then `Router.Host.dll`, which stays held
+until it is the last deletion so no supported start can run in between. Every
+PR8 schema-v1 progress version is first recorded durably (read back) in a
+caller-owned trusted digest store outside the installation; the receipt never
+authenticates itself. After the anchor deletion the transaction is terminal:
+it only verifies, completes the receipt and reports; re-created files are
+preserved and reported, and no further start exclusion is claimed. Status:
+implemented, Draft PR, not in `main`; validated in isolated roots only (no real
+user uninstall). Upgrade/rollback, D5 and arbitrary power-loss recovery are not
+claimed. See [uninstall transaction](ROUTER_UNINSTALL_TRANSACTION.md).
 
 ## Release gates
 

@@ -62,8 +62,10 @@ flags `stop_proof`, `lease_granted`, `uninstall_permitted` and
 `execution_permitted`, all `false`.
 
 **A verified identity is not a stop proof, not a stopped lease and not
-uninstall or execution authority.** PR8 still refuses composition uninstall,
-and passing an identity result as a lifecycle guard is refused.
+uninstall or execution authority.** Composition uninstall needs the separate
+[uninstall transaction](ROUTER_UNINSTALL_TRANSACTION.md), which uses a fresh
+result of this verification only as its claim and re-proves it under its own
+handles; passing an identity result as a lifecycle guard is refused.
 
 ## Known limits
 
@@ -82,8 +84,9 @@ and passing an identity result as a lifecycle guard is refused.
 - The [stopped lease](ROUTER_STOPPED_LEASE.md) reuses a fresh result of this
   verification as its identity claim and re-proves it under its own handles;
   this result alone still grants nothing.
-- Custom `CODEX_HOME` disjointness (D5), composition uninstall and
-  upgrade/rollback remain outstanding.
+- Custom `CODEX_HOME` disjointness (D5) and upgrade/rollback remain
+  outstanding. A partial installation is refused here by design; the uninstall
+  transaction authenticates partial-uninstall recovery separately.
 
 Validation: `tests/validate-router-install-identity.ps1` (Windows x64; one real
 PR9 publish per run). It prints `INSTALL_IDENTITY_SUMMARY` and ends with
