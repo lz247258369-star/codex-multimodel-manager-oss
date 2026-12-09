@@ -19,7 +19,7 @@ $passes = 0; $failures = [Collections.Generic.List[string]]::new(); $script:Real
 $script:Groups = [ordered]@{}
 function Assert-True([bool]$Condition, [string]$Message) {
     if ($Message.StartsWith('[REAL]')) { $script:Real++ } elseif ($Message.StartsWith('[UNIT]')) { $script:Unit++ }
-    if ($Message -match '^\[(REAL|UNIT)\] (P9|P10|P11)\b') {
+    if ($Message -match '^\[(REAL|UNIT)\] (P9|P10|P11|DS|LH)\b') {
         $g = $Matches[2]; if (-not $script:Groups.Contains($g)) { $script:Groups[$g] = @(0, 0) }
         if ($Condition) { $script:Groups[$g][0]++ } else { $script:Groups[$g][1]++ }
     }
@@ -64,7 +64,10 @@ $safetyText = Get-Content -LiteralPath $safetyPath -Raw
 $leaseText = Get-Content -LiteralPath $leaseNativePath -Raw
 $uninstallText = Get-Content -LiteralPath (Join-Path $scripts 'router-safe-uninstall.ps1') -Raw
 Assert-True ($txText -notmatch '(?i)TerminateProcess|CreateProcess|OpenProcess|Process\.Kill|\.Kill\(|SetSecurityInfo|SetNamedSecurityInfo|SetKernelObjectSecurity|AdjustTokenPrivileges|SetFileAttributes|RemoveDirectory|DeleteFileW|Directory\.Delete|(?<![A-Za-z])File\.Delete|new FileStream\(') '[UNIT] transaction source has no terminate, spawn, ACL, privilege, attribute, directory-delete, path-delete or stream-owned-handle primitive'
-Assert-True ($txText -notmatch 'SetFileInformationByHandle' -and $safetyText -notmatch 'SetFileInformationByHandle\([^,]+, (21|64)') '[UNIT] the transaction deletes only through the shared PR8 FileDispositionInfo (class 4) chain, never POSIX/Ex delete'
+$sfiCalls = @([regex]::Matches($txText, 'SetFileInformationByHandle\((\w+), (\d+),') | ForEach-Object { "$($_.Groups[1].Value):$($_.Groups[2].Value)" })
+Assert-True ($txText -notmatch 'SetFileInformationByHandle\([^,]+, (21|64)' -and $safetyText -notmatch 'SetFileInformationByHandle\([^,]+, (21|64)' -and
+    $txText -match 'WindowsOwnedFile\.DeleteOpenAuthorized\(e\.Handle, ' -and @([regex]::Matches($txText, 'DispositionOpen\(')).Count -eq 2 -and $txText -match 'if \(!renamed && identity\.Length > 0\) \{ try \{ DispositionOpen\(h\); \}') '[UNIT] the transaction deletes owned files only through the shared PR8 FileDispositionInfo (class 4) chain, never POSIX/Ex delete'
+Assert-True (($sfiCalls -join ',') -ceq 'h:3,h:4' -and $txText -match 'private static void RenameOpen\(SafeFileHandle h, string target\)' -and $txText -match 'private static void DispositionOpen\(SafeFileHandle h\)') "[UNIT] DS: the only other SetFileInformationByHandle uses are on the store's own new temporary handle: its rename commit (class 3) and the removal of its own uncommitted temporary (class 4) [$($sfiCalls -join ',')]"
 $authorizedBody = $safetyText.Substring($safetyText.IndexOf('internal static void DeleteOpenAuthorized('))
 Assert-True ($authorizedBody.IndexOf('authorize();') -gt 0 -and $authorizedBody.IndexOf('authorize();') -lt $authorizedBody.IndexOf('SetFileInformationByHandle(handle, 4,') -and
     $authorizedBody.IndexOf('CheckContent(handle, size, sha256);') -lt $authorizedBody.IndexOf('authorize();')) '[UNIT] identity, path, links, reparse, size and SHA-256 are re-proven and the transaction authorization runs immediately before FileDispositionInfo on the same handle'
@@ -133,6 +136,11 @@ public static class CuTestNative {
     }
     public static int HardLink(string link, string target) { return CreateHardLinkW(link, target, IntPtr.Zero) ? 0 : Marshal.GetLastWin32Error(); }
     public static int Move(string a, string b) { return MoveFileExW(a, b, 0) ? 0 : Marshal.GetLastWin32Error(); }
+    public static int Links(string path) {
+        using (SafeFileHandle h = CreateFileW(path, 0x00100080u, 7, IntPtr.Zero, 3, 0x02200000u, IntPtr.Zero)) {
+            BHFI i; if (h.IsInvalid || !GetFileInformationByHandle(h, out i)) return -1; return (int)i.l;
+        }
+    }
     public static int StructSize() { return Marshal.SizeOf(typeof(BHFI)); }
     public static int Offset(string f) { return (int)Marshal.OffsetOf(typeof(BHFI), f); }
     // Native identity of any path (attribute-only open, all sharing: observes, never blocks).
@@ -630,10 +638,12 @@ catch { `$m = `$_.Exception.Message; if (`$_.Exception.InnerException) { `$m += 
             try { $pr = Invoke-Uninstall $p11 $storeP11 } catch { $err = Get-Chain $_ }
             Assert-True ($c.ExitCode -eq 77 -and $present -eq $p11.n -and $pr -and $pr.status -ceq 'Completed' -and @(Get-Present $p11).Count -eq 0) "[REAL] P11: exit $($w[1]): nothing was deleted and the next run completes [$(Short $err)]"
         }
-        # Receiver rejection (real): the store cannot write its temporary record.
+        # Receiver rejection (real): the store cannot create its temporary record (a directory already
+        # carries the exact temporary name this write announced).
         $p11r = New-Install; $storeRej = New-Store
-        $null = New-Item -ItemType Directory -Path ((Get-RecordPath $p11r $storeRej) + '.pending')
-        Assert-Refused { Invoke-Uninstall $p11r $storeRej } '[REAL] P11: a trusted store that cannot persist stops the transaction before any receipt or deletion' 'uninstall_transaction_broken.*digest store write refused'
+        $script:H = @{ done = $false }
+        Set-TxHook { param($p) if (-not $script:H.done -and $p -like 'store.temp_create|0|*') { $script:H.done = $true; $null = New-Item -ItemType Directory -Path $p.Split('|')[2] } }
+        try { Assert-Refused { Invoke-Uninstall $p11r $storeRej } '[REAL] P11: a trusted store that cannot persist stops the transaction before any receipt or deletion' 'uninstall_transaction_broken.*digest store write refused' } finally { Clear-TxHook }
         Assert-True (@(Get-Present $p11r).Count -eq $p11r.n -and -not (Test-Path -LiteralPath (Get-ReceiptPath $p11r)) -and (Get-HeldCount $p11r) -eq 0) '[REAL] P11: after the rejection nothing was deleted, no receipt exists and nothing is held'
         # Receiver rejects mid-way (fault injection at the persistence point).
         $p11m = New-Install; $storeM = New-Store
@@ -669,6 +679,104 @@ catch { `$m = `$_.Exception.Message; if (`$_.Exception.InnerException) { `$m += 
         Assert-True ($c.ExitCode -eq 77 -and $c2.ExitCode -eq 77 -and $pr.status -ceq 'Completed' -and @(Get-Present $p11m).Count -eq 0) '[REAL] P11: with the genuine record and receipt restored, recovery completes'
         $fr = Invoke-Uninstall $foreign $storeF
         Assert-True ($fr.status -ceq 'Completed') '[REAL] P11: the other installation completes with its own record'
+    }
+
+    # ===================== DS / LH: digest-store temporary file and ledger handle release =====================
+    if (Test-Case 'DS-LH') {
+        # Native state of any object at a path: identity, link count, attributes, link type/target and
+        # content digest (files) or listing (directories). Observes without blocking.
+        function Get-ObjState([string]$Path) {
+            $i = Get-Item -LiteralPath $Path -Force
+            $dir = ($i.Attributes -band [IO.FileAttributes]::Directory) -ne 0
+            $content = if ($dir) { @(Get-ChildItem -LiteralPath $Path -Force -Name) -join '|' } else { Get-Sha $Path }
+            "id=$([CuTestNative]::Id($Path)) links=$([CuTestNative]::Links($Path)) attr=$([int]$i.Attributes) link=$($i.LinkType) target=$(@($i.Target) -join ',') content=$content"
+        }
+        function Get-StoreTemps([string]$Store) { @(Get-ChildItem -LiteralPath $Store -Force -Filter '*.tmp') }
+        $txSource = Get-Content -LiteralPath $transactionPath -Raw
+        Assert-True ($txSource -notmatch '\.pending"' -and $txSource -notmatch 'WriteThroughReplace' -and $txSource -match 'CreateFileW\(temp, 0xC0010000u, 0, IntPtr\.Zero, 1, ' -and $txSource -match 'RenameOpen\(h, path\)') '[UNIT] DS: the store writes only a NEW per-write temporary file (CREATE_NEW, share 0) and commits it by its own handle; no fixed .pending name, no CREATE_ALWAYS'
+
+        # Unknown objects planted at the exact temporary name a write announces (deterministic race point).
+        $victimDir = New-Dir 'victim'
+        $victimFile = Join-Path $victimDir 'victim.bin'; [IO.File]::WriteAllBytes($victimFile, [byte[]](1..200))
+        Set-Content -LiteralPath (Join-Path $victimDir 'keep.txt') -Value 'victim directory content'
+        $plants = @(
+            @{ name = 'an unknown plain temporary file'; seq = '0'; plant = { param($tp) [IO.File]::WriteAllText($tp, 'unknown temporary file') } },
+            @{ name = 'a hard link to an unrelated file'; seq = "$(Get-Seq 2 'pending')"; plant = { param($tp) $null = [CuTestNative]::HardLink($tp, $victimFile) } },
+            @{ name = 'a reparse point (junction to an unrelated directory)'; seq = "$(Get-Seq 1 'done')"; plant = { param($tp) $null = New-Item -ItemType Junction -Path $tp -Target $victimDir } }
+        )
+        # The unrelated objects: identity and content (the hard-link plant adds a second NAME to the
+        # victim file by design; its link count is checked separately at the end).
+        function Get-VictimState { "file_id=$([CuTestNative]::Id($victimFile)) file_sha=$(Get-Sha $victimFile) dir=$(Get-ObjState $victimDir)" }
+        foreach ($pl in $plants) {
+            $d = New-Install; $storeD = New-Store
+            $victimBefore = Get-VictimState
+            $script:H = @{ done = $false; point = "store.temp_create|$($pl.seq)|*"; plant = $pl.plant; path = ''; before = '' }
+            Set-TxHook { param($p) if (-not $script:H.done -and $p -like $script:H.point) { $script:H.done = $true; $script:H.path = $p.Split('|')[2]; & $script:H.plant $script:H.path; $script:H.before = Get-ObjState $script:H.path } }
+            try { Assert-Refused { Invoke-Uninstall $d $storeD } "[REAL] DS: $($pl.name) at the announced temporary name refuses the write (CREATE_NEW) and breaks the transaction" 'uninstall_transaction_broken.*digest store write refused' } finally { Clear-TxHook }
+            $deleted = [int][Math]::Floor([int]$pl.seq / 2)
+            $after = Get-ObjState $script:H.path
+            Assert-True ($script:H.before.Length -gt 0 -and $after -ceq $script:H.before -and (Get-VictimState) -ceq $victimBefore) "[REAL] DS: $($pl.name): its identity, links, attributes, target and content are unchanged, and so is the unrelated object [$after]"
+            Assert-True (@(Get-Present $d).Count -eq $d.n - $deleted -and (Get-HeldCount $d) -eq 0 -and [CuTestNative]::Probe($storeD, 0x10000u, 7, $true) -eq 0) "[REAL] DS: $($pl.name): nothing beyond the $deleted completed entries was deleted and every handle (incl. the store pins) was released"
+            $dr = $null; $err = ''
+            try { $dr = Invoke-Uninstall $d $storeD } catch { $err = Get-Chain $_ }
+            $storeNames = @(Get-ChildItem -LiteralPath $storeD -Force -Name | Sort-Object)
+            Assert-True ($dr -and $dr.status -ceq 'Completed' -and @(Get-Present $d).Count -eq 0 -and (Get-ObjState $script:H.path) -ceq $script:H.before -and $storeNames.Count -eq 2 -and @(Get-StoreTemps $storeD | Where-Object { $_.FullName -ne $script:H.path }).Count -eq 0) "[REAL] DS: $($pl.name): the next run ($(if ($deleted) { 'recovery' } else { 'fresh' })) completes and leaves the unknown object exactly as it was; no temporary file of its own remains [$(Short $err)]"
+        }
+        $victimLinks = [CuTestNative]::Links($victimFile)
+
+        # A legacy fixed-name entry (old .pending path) and an unrelated temporary file in the store.
+        $dl = New-Install; $storeL = New-Store
+        $legacy = (Get-RecordPath $dl $storeL) + '.pending'; [IO.File]::WriteAllText($legacy, 'legacy pending file')
+        $foreignTmp = (Get-RecordPath $dl $storeL) + '.0123456789abcdef0123456789abcdef.tmp'; [IO.File]::WriteAllText($foreignTmp, 'someone else''s temporary file')
+        $legacyBefore = Get-ObjState $legacy; $foreignBefore = Get-ObjState $foreignTmp
+        $lr = Invoke-Uninstall $dl $storeL
+        $rec = Get-RecordPath $dl $storeL
+        Assert-True ($lr.status -ceq 'Completed' -and (Get-ObjState $legacy) -ceq $legacyBefore -and (Get-ObjState $foreignTmp) -ceq $foreignBefore) '[REAL] DS: pre-existing unknown files in the store (old fixed .pending name, another temporary file) are neither truncated nor replaced nor deleted'
+        Assert-True (@(Get-ChildItem -LiteralPath $storeL -Force).Count -eq 3 -and [CuTestNative]::Links($rec) -eq 1 -and (Get-Record $dl $storeL).current_sequence -eq 2 * $dl.n -and (Get-Record $dl $storeL).next_sequence -eq -1) '[REAL] DS: normal persistence leaves exactly one single-link record (final sequence, nothing staged) and no temporary file of its own'
+
+        # Interrupted between the temporary write and its commit: the orphan stays untouched.
+        $dc = New-Install; $storeC = New-Store
+        $c = Invoke-Child $dc $storeC -ExitAt "store.temp_written|$(Get-Seq 1 'pending')|*"
+        $orphans = @(Get-StoreTemps $storeC)
+        $orphanBefore = if ($orphans.Count -eq 1) { Get-ObjState $orphans[0].FullName } else { '' }
+        $recC = Get-Record $dc $storeC
+        Assert-True ($c.ExitCode -eq 77 -and $orphans.Count -eq 1 -and $recC.current_sequence -eq (Get-Seq 0 'done') -and $recC.next_sequence -eq -1 -and @(Get-Present $dc).Count -eq $dc.n - 1) "[REAL] DS: an exit after the temporary write and before its commit leaves the trusted record unchanged (current $($recC.current_sequence), nothing staged) and one orphan temporary file"
+        $cr = $null; $err = ''
+        try { $cr = Invoke-Uninstall $dc $storeC } catch { $err = Get-Chain $_ }
+        Assert-True ($cr -and $cr.status -ceq 'Completed' -and $cr.mode -ceq 'Recovery' -and @(Get-Present $dc).Count -eq 0 -and $orphans.Count -eq 1 -and (Test-Path -LiteralPath $orphans[0].FullName) -and (Get-ObjState $orphans[0].FullName) -ceq $orphanBefore -and @(Get-StoreTemps $storeC).Count -eq 1) "[REAL] DS: recovery completes with fresh temporary names; the orphan of the interrupted write (ownership no longer provable) is left untouched [$(Short $err)]"
+
+        # Store boundary: the store directory and its parent cannot be renamed during the transaction.
+        $db = New-Install; $storeB = Join-Path (New-Dir 'sp') 'store'; $null = New-Item -ItemType Directory -Path $storeB
+        $script:H = @{ done = $false; point = "delete.before_disposition|*|$($db.order[2])"; store = $storeB; res = $null }
+        Set-TxHook { param($p) if (-not $script:H.done -and $p -like $script:H.point) { $script:H.done = $true; $s = $script:H.store; $sp = Split-Path -Parent $s
+            $script:H.res = [ordered]@{ rename_store = [CuTestNative]::Move($s, $s + '-moved'); rename_store_parent = [CuTestNative]::Move($sp, $sp + '-moved') } } }
+        $br = $null; $err = ''
+        try { $br = Invoke-Uninstall $db $storeB } catch { $err = Get-Chain $_ } finally { Clear-TxHook }
+        $storeText = if ($script:H.res) { ($script:H.res.GetEnumerator() | ForEach-Object { "$($_.Key)=win32 $($_.Value)" }) -join ' ' } else { 'not reached' }
+        Write-Host "COMPOSITION_UNINSTALL_STORE $storeText"
+        Assert-True ($br -and $br.status -ceq 'Completed' -and $script:H.res -and @($script:H.res.Values | Where-Object { $_ -eq 0 }).Count -eq 0 -and (Test-Path -LiteralPath (Get-RecordPath $db $storeB))) "[REAL] DS: the pinned store directory and its parent cannot be renamed while the transaction writes to it; the record stays inside the verified store [$storeText] [$(Short $err)]"
+
+        # LH: the ownership ledger handle is released deterministically when its verification fails.
+        $lh = New-Install; $storeLh = New-Store
+        $ledgerPath = Join-Path $lh.root 'router-install-ownership.json'; $alias = Join-Path $lh.root 'ledger-alias.json'
+        $script:H = @{ done = $false; ledger = $ledgerPath; alias = $alias; err = $null }
+        Set-TxHook { param($p) if (-not $script:H.done -and $p -like 'acquire.ledger_opened|*') { $script:H.done = $true; $script:H.err = [CuTestNative]::HardLink($script:H.alias, $script:H.ledger) } }
+        try { Assert-Refused { Invoke-Uninstall $lh $storeLh } '[REAL] LH: a hard link to the ownership ledger created right after its exclusive open fails the ledger verification' 'hard link' } finally { Clear-TxHook }
+        $probe = [CuTestNative]::Probe($ledgerPath, 0x80000000u, 0, $false)   # exclusive open: fails (32) while any handle survives
+        Assert-True ($script:H.err -eq 0 -and $probe -eq 0 -and (Get-HeldCount $lh) -eq 0 -and [CuTestNative]::Probe($lh.root, 0x10000u, 7, $true) -eq 0 -and [CuTestNative]::Probe($storeLh, 0x10000u, 7, $true) -eq 0) "[REAL] LH: immediately after that failure the ledger can be opened exclusively (no surviving handle, no GC involved), and no file, directory or store pin is held (exclusive probe win32 $probe)"
+        [IO.File]::Delete($alias)
+        Set-TxHook { param($p) if ($p -like 'acquire.ledger_opened|*') { throw 'test: ledger verification fails' } }
+        try { Assert-Refused { Invoke-Uninstall $lh $storeLh } '[UNIT] LH: a failure injected between the ledger open and its registration refuses the transaction (fault injection)' 'ledger verification fails' } finally { Clear-TxHook }
+        $probe = [CuTestNative]::Probe($ledgerPath, 0x80000000u, 0, $false)
+        Assert-True ($probe -eq 0 -and (Get-HeldCount $lh) -eq 0 -and @(Get-Present $lh).Count -eq $lh.n -and @(Get-ChildItem -LiteralPath $storeLh -Force).Count -eq 0) "[REAL] LH: after the injected failure the ledger is not held (exclusive probe win32 $probe), nothing was deleted and nothing was written"
+        $c = Invoke-Child $lh $storeLh -ExitAt "delete.before_disposition|*|$($lh.order[1])"
+        Set-TxHook { param($p) if ($p -like 'acquire.ledger_opened|*') { throw 'test: recovery ledger verification fails' } }
+        try { Assert-Refused { Invoke-Uninstall $lh $storeLh } '[UNIT] LH: the same failure during a recovery acquisition refuses the transaction (fault injection)' 'recovery ledger verification fails' } finally { Clear-TxHook }
+        $probe = [CuTestNative]::Probe($ledgerPath, 0x80000000u, 0, $false)
+        Assert-True ($c.ExitCode -eq 77 -and $probe -eq 0 -and (Get-HeldCount $lh) -eq 0 -and [CuTestNative]::Probe($storeLh, 0x10000u, 7, $true) -eq 0) "[REAL] LH: after the recovery failure no ledger, file or store handle survives (exclusive probe win32 $probe)"
+        $lr2 = Invoke-Uninstall $lh $storeLh
+        Assert-True ($lr2.status -ceq 'Completed' -and $lr2.mode -ceq 'Recovery' -and @(Get-Present $lh).Count -eq 0) '[REAL] LH: the next trusted run recovers and completes'
+        Assert-True ($victimLinks -eq 2) "[REAL] DS: the unrelated hard-linked file still has exactly its two names (links $victimLinks); nothing was unlinked from it"
     }
 
     # ===================== V-Z: repeat, races, ShouldProcess, abnormal exit =====================

@@ -128,11 +128,32 @@ The store keeps **one** record per installation,
 the exact install root, the composition digest, the transaction id, the entry
 count, the current sequence and digest, and at most one staged next sequence
 and digest. No history, no digest sets, no cross-installation or
-cross-transaction digests. Each write goes to a write-through temporary file,
-is flushed, atomically renamed over the record with write-through and read
-back; the acknowledgement is the digest of the bytes read back, and the
-transaction re-reads and compares the full record. The disk receipt never
-authorizes itself.
+cross-transaction digests. The disk receipt never authorizes itself.
+
+Store boundary and write path:
+
+- While a transaction exists, the store directory is pinned without
+  `FILE_SHARE_DELETE` (it cannot be renamed or replaced) and its ancestors are
+  pinned attribute-only. Their identity, final path and reparse state are
+  re-checked before every record read and around every write. Pins are
+  released with the transaction's other resources.
+- Each write creates a **new** temporary file private to that write
+  (`<record>.<random>.tmp`) with `CREATE_NEW`, share 0, write-through, without
+  following links. An existing object at that name (an unknown file, a hard
+  link, a reparse point or a directory) refuses the write and is never
+  opened, truncated, replaced or deleted. No fixed or reusable temporary name
+  exists.
+- On the held handle the temporary file must be a plain, single-link,
+  non-reparse file on the store volume whose final path is exactly its name.
+  It is written, flushed, re-checked, renamed over the record **through that
+  same handle** (no name is resolved again) and flushed again. The record is
+  then read back: it must be the same native file and the same bytes. The
+  acknowledgement is the digest of the bytes read back, and the transaction
+  re-reads and compares the full record.
+- A failed write removes only its own uncommitted temporary file, through its
+  own handle. A temporary file left by an interrupted process cannot be proven
+  to be this transaction's any more: it is never reused, overwritten or
+  deleted, and recovery simply writes under new names.
 
 Every transition: verify current progress and state → build the exact next
 receipt → compute both digests → stage next in the store → durable read-back
@@ -177,7 +198,9 @@ No upgrade or rollback is implemented.
   prevented.
 - The store is trusted caller state: a same-user process that can write both
   the store and the installation is outside the trust boundary.
-- Directories, the completed receipt and the store record are retained.
+- Directories, the completed receipt and the store record are retained. An
+  interrupted store write can leave one orphan `*.tmp` file in the store; it
+  is reported by its presence only and never removed automatically.
 
 ## Validation
 

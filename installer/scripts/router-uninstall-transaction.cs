@@ -82,14 +82,64 @@ namespace CodexManager.Installation
     }
 
     // File-based trusted digest store. It lives in a caller-owned directory OUTSIDE the
-    // installation (never part of the delete set). Every write is a write-through temporary file,
-    // flushed, atomically renamed over the record (MOVEFILE_WRITE_THROUGH) and read back; the
-    // returned acknowledgement is the digest of the bytes actually read back.
+    // installation (never part of the delete set). While a transaction runs, the store directory is
+    // pinned (no FILE_SHARE_DELETE: it cannot be renamed or replaced) and its ancestors are pinned
+    // attribute-only; both identities are re-checked around every read and write. Every write goes
+    // to a NEW temporary file private to this write (CREATE_NEW: an existing name -- file, hard
+    // link, reparse point or directory -- is refused and never opened, truncated or replaced),
+    // whose native identity, link count, reparse state, volume and final path are proven on the
+    // held handle. It is written through, flushed, renamed over the record BY THAT HANDLE (never by
+    // name), flushed again and read back; the record read back must be the same native file and the
+    // same bytes. The returned acknowledgement is the digest of the bytes actually read back.
     internal sealed class UninstallDigestStore
     {
         private const string Kind = "codex-multimodel-manager/uninstall-progress-digest";
+        private const uint DirectoryAccess = 0x00020081u;   // READ_CONTROL | READ_ATTRIBUTES | LIST_DIRECTORY
+        private const uint DirectoryShare = 0x3u;           // never FILE_SHARE_DELETE: no rename/replace
+        private const uint AncestorAccess = 0x00100080u;    // attribute-only pin
+        private const uint AncestorShare = 0x7u;
+        private const uint DirectoryFlags = 0x02200000u;    // BACKUP_SEMANTICS | OPEN_REPARSE_POINT
         internal readonly string Directory;
+        private readonly List<string> pinPaths = new List<string>();
+        private readonly List<SafeFileHandle> pinHandles = new List<SafeFileHandle>();
+        private readonly List<string> pinIdentities = new List<string>();
+        private uint volume;
         internal UninstallDigestStore(string directory) { Directory = directory; }
+
+        internal bool Pinned { get { return pinHandles.Count > 0; } }
+
+        // Pins the store directory (first) and every ancestor. Each handle is registered the moment it
+        // is opened, so Release() always frees exactly what was taken.
+        internal void Pin()
+        {
+            if (Pinned) throw new InvalidOperationException("digest store already pinned");
+            PinOne(Directory, DirectoryAccess, DirectoryShare);
+            UninstallNative.NativeInfo info;
+            if (!UninstallNative.GetFileInformationByHandle(pinHandles[0], out info)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            volume = info.Volume;
+            for (string a = Path.GetDirectoryName(Directory); a != null; a = Path.GetDirectoryName(a)) PinOne(a, AncestorAccess, AncestorShare);
+        }
+
+        private void PinOne(string path, uint access, uint share)
+        {
+            SafeFileHandle h = UninstallNative.CreateFileW(path, access, share, IntPtr.Zero, 3, DirectoryFlags, IntPtr.Zero);
+            if (h.IsInvalid) { int error = Marshal.GetLastWin32Error(); h.Dispose(); throw new IOException("digest store directory unpinnable: " + path + " (win32 " + error + ")"); }
+            pinPaths.Add(path); pinHandles.Add(h); pinIdentities.Add("");
+            pinIdentities[pinIdentities.Count - 1] = UninstallNative.CheckDirectory(h, path);
+        }
+
+        internal void Release()
+        {
+            foreach (SafeFileHandle h in pinHandles) h.Dispose();
+        }
+
+        // The store directory and its ancestors are still the pinned, non-reparse objects at their paths.
+        private void AssertPinned()
+        {
+            for (int i = 0; i < pinHandles.Count; i++)
+                if (pinHandles[i].IsClosed || UninstallNative.CheckDirectory(pinHandles[i], pinPaths[i]) != pinIdentities[i])
+                    throw new IOException("digest store boundary changed: " + pinPaths[i]);
+        }
 
         internal string RecordPath(Guid installationId)
         {
@@ -150,20 +200,29 @@ namespace CodexManager.Installation
         internal UninstallDigestRecord Read(Guid installationId)
         {
             string path = RecordPath(installationId);
+            if (Pinned) AssertPinned();
             if (!File.Exists(path) && !System.IO.Directory.Exists(path)) return null;
-            return Parse(UninstallNative.ReadSmallFile(path));
+            string identity;
+            return Parse(UninstallNative.ReadSmallFile(path, out identity));
         }
 
         internal string Persist(Guid installationId, UninstallDigestRecord r)
         {
+            if (!Pinned) throw new InvalidOperationException("digest store is not pinned by a transaction");
+            int seq = r.NextSequence >= 0 ? r.NextSequence : r.CurrentSequence;
             string path = RecordPath(installationId);
-            string temp = path + ".pending";
+            // A fresh name per write: never a fixed or reusable temporary path.
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             byte[] bytes = Serialize(r);
-            WindowsUninstallTransaction.Hook("store.before_persist", r.NextSequence >= 0 ? r.NextSequence : r.CurrentSequence, "");
-            UninstallNative.WriteThroughReplace(temp, path, bytes);
-            byte[] back = UninstallNative.ReadSmallFile(path);
+            WindowsUninstallTransaction.Hook("store.before_persist", seq, "");
+            AssertPinned();
+            string committed = UninstallNative.CreateWriteCommit(temp, path, bytes, volume, seq);
+            AssertPinned();
+            string identity;
+            byte[] back = UninstallNative.ReadSmallFile(path, out identity);
             if (!UninstallNative.BytesEqual(back, bytes)) throw new IOException("digest_store_unconfirmed: record read back differs");
-            WindowsUninstallTransaction.Hook("store.after_persist", r.NextSequence >= 0 ? r.NextSequence : r.CurrentSequence, "");
+            if (identity != committed) throw new IOException("digest_store_unconfirmed: the record read back is not the file this write committed");
+            WindowsUninstallTransaction.Hook("store.after_persist", seq, "");
             return UninstallNative.Sha256(back);
         }
     }
@@ -185,8 +244,6 @@ namespace CodexManager.Installation
         internal static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint length, uint flags);
         [DllImport("kernel32.dll", SetLastError = true)]
         internal static extern bool FlushFileBuffers(SafeFileHandle file);
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        internal static extern bool MoveFileExW(string existing, string replacement, uint flags);
 
         internal static string Sha256(byte[] bytes) { return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(); }
         internal static bool BytesEqual(byte[] a, byte[] b) { return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b); }
@@ -241,7 +298,7 @@ namespace CodexManager.Installation
             return bytes;
         }
 
-        internal static byte[] ReadSmallFile(string path)
+        internal static byte[] ReadSmallFile(string path, out string identity)
         {
             // Plain read of a small trusted-store file: no link is followed, a hard link is refused.
             using (SafeFileHandle h = CreateFileW(path, 0x80000000u, 1, IntPtr.Zero, 3, 0x00200000u, IntPtr.Zero))
@@ -250,24 +307,90 @@ namespace CodexManager.Installation
                 NativeInfo info;
                 if (!GetFileInformationByHandle(h, out info)) throw new Win32Exception(Marshal.GetLastWin32Error());
                 if ((info.Attributes & (0x400u | 0x10u)) != 0 || info.Links != 1) throw new IOException("digest record is a link, directory or hard link");
+                identity = Identity(info);
                 return ReadHandle(h, 1024 * 1024);
             }
         }
 
-        internal static void WriteThroughReplace(string temp, string path, byte[] bytes)
+        // Proves on a held handle that it is a plain, single-link, non-reparse file on the store
+        // volume whose final path is exactly the expected path.
+        private static string CheckStoreFile(SafeFileHandle h, string expectedPath, uint expectedVolume)
         {
-            if (File.Exists(temp) && (File.GetAttributes(temp) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
-                throw new IOException("digest store temporary path is a link or directory");
-            // CREATE_ALWAYS, write-through, no sharing; never follows a link.
-            using (SafeFileHandle h = CreateFileW(temp, 0xC0000000u, 0, IntPtr.Zero, 2, 0x80000000u | 0x00200000u, IntPtr.Zero))
+            NativeInfo info;
+            if (!GetFileInformationByHandle(h, out info)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if ((info.Attributes & (0x400u | 0x10u)) != 0) throw new IOException("digest store temporary file is a link or directory");
+            if (info.Links != 1) throw new IOException("digest store temporary file has another hard link");
+            if (info.Volume != expectedVolume) throw new IOException("digest store temporary file is outside the store volume");
+            if (!string.Equals(FinalPath(h), expectedPath, StringComparison.OrdinalIgnoreCase)) throw new IOException("digest store temporary file path replaced or aliased");
+            return Identity(info);
+        }
+
+        // One durable record write. Returns the native identity of the committed record.
+        internal static string CreateWriteCommit(string temp, string path, byte[] bytes, uint storeVolume, int sequence)
+        {
+            WindowsUninstallTransaction.Hook("store.temp_create", sequence, temp);
+            // CREATE_NEW, write-through, no sharing, never follows a link: any existing object at this
+            // name (an unknown file, a hard link, a reparse point, a directory) refuses the write and is
+            // left exactly as it is.
+            SafeFileHandle h = CreateFileW(temp, 0xC0010000u, 0, IntPtr.Zero, 1, 0x80000000u | 0x00200000u, IntPtr.Zero);
+            if (h.IsInvalid) { int error = Marshal.GetLastWin32Error(); h.Dispose(); throw new Win32Exception(error, "digest store write refused: the temporary name is not new (win32 " + error + ")"); }
+            bool renamed = false;
+            string identity = "";
+            try
             {
-                if (h.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(), "digest store write refused");
+                identity = CheckStoreFile(h, temp, storeVolume);
                 RandomAccess.Write(h, new ReadOnlySpan<byte>(bytes), 0);
                 if (RandomAccess.GetLength(h) != bytes.Length) throw new IOException("digest store write incomplete");
                 if (!FlushFileBuffers(h)) throw new Win32Exception(Marshal.GetLastWin32Error());
+                WindowsUninstallTransaction.Hook("store.temp_written", sequence, temp);
+                if (CheckStoreFile(h, temp, storeVolume) != identity) throw new IOException("digest store temporary file identity changed");
+                // Atomic replace of the record by THIS handle: the file that was proven is the file that
+                // becomes the record; no name is resolved again.
+                RenameOpen(h, path);
+                renamed = true;
+                if (!FlushFileBuffers(h)) throw new Win32Exception(Marshal.GetLastWin32Error());
+                if (CheckStoreFile(h, path, storeVolume) != identity) throw new IOException("digest store commit could not be confirmed");
+                return identity;
             }
-            // MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH: atomic within the store volume.
-            if (!MoveFileExW(temp, path, 0x1u | 0x8u)) throw new Win32Exception(Marshal.GetLastWin32Error(), "digest store commit refused");
+            finally
+            {
+                // Only this write's own uncommitted temporary file (created new and held exclusively) is
+                // removed, through its own handle. Nothing else in the store is ever deleted.
+                if (!renamed && identity.Length > 0) { try { DispositionOpen(h); } catch { } }
+                h.Dispose();
+            }
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetFileInformationByHandle(SafeFileHandle file, int infoClass, IntPtr info, uint size);
+
+        private static void RenameOpen(SafeFileHandle h, string target)
+        {
+            // FILE_RENAME_INFO (x64): BOOLEAN ReplaceIfExists @0, HANDLE RootDirectory @8,
+            // DWORD FileNameLength @16, WCHAR FileName[] @20.
+            byte[] name = Encoding.Unicode.GetBytes(target);
+            int size = 20 + name.Length + 2;
+            IntPtr buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                for (int i = 0; i < size; i++) Marshal.WriteByte(buffer, i, 0);
+                Marshal.WriteByte(buffer, 0, 1);
+                Marshal.WriteInt32(buffer, 16, name.Length);
+                Marshal.Copy(name, 0, buffer + 20, name.Length);
+                if (!SetFileInformationByHandle(h, 3, buffer, (uint)size)) throw new Win32Exception(Marshal.GetLastWin32Error(), "digest store commit refused");
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+
+        private static void DispositionOpen(SafeFileHandle h)
+        {
+            IntPtr buffer = Marshal.AllocHGlobal(4);
+            try
+            {
+                Marshal.WriteInt32(buffer, 0, 1);
+                if (!SetFileInformationByHandle(h, 4, buffer, 4)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
         }
     }
 
@@ -590,6 +713,10 @@ namespace CodexManager.Installation
             WindowsUninstallTransaction t = Prepare(installRoot, expectedInstallationId, packageSha256, digestStoreDirectory);
             try
             {
+                // 0. The trusted store boundary: the store directory and its ancestors stay pinned for
+                //    the whole transaction, so no record read or write can leave the verified store.
+                try { t.store.Pin(); }
+                catch (Exception e) { throw Refuse("uninstall_digest_store_unpinnable", e.Message, e); }
                 // 1. Exclusive receipt access first: concurrent executors on this root serialize here.
                 UninstallDigestRecord r = t.store.Read(t.installationId);
                 if (r != null) t.CheckRecordBinding(r);
@@ -672,18 +799,25 @@ namespace CodexManager.Installation
             {
                 // 4a. Fresh: the ledger is opened first and the order is derived from ITS bytes.
                 string ledgerPath = Path.Combine(root, OwnershipFile);
+                // The ledger handle exists before the entry that will own it: until it is registered it
+                // is owned by this block and released deterministically on ANY failure.
                 SafeFileHandle lh = OpenOwned(ledgerPath, OwnershipFile, OwnedFileAccess);
-                Entry ledgerTemp = new Entry { Relative = OwnershipFile, Full = ledgerPath, Handle = lh, IsLedger = true };
-                string ledgerId = WindowsOwnedFile.CheckHandle(lh, ledgerPath);
-                byte[] bytes;
-                try { bytes = UninstallNative.ReadHandle(lh, 16 * 1024 * 1024); } catch (Exception e) { lh.Dispose(); throw Refuse("uninstall_ledger_unavailable", e.Message, e); }
-                if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) { lh.Dispose(); throw Refuse("uninstall_ledger_mismatch", "byte order mark"); }
-                try { ownershipJson = new UTF8Encoding(false, true).GetString(bytes); } catch (Exception e) { lh.Dispose(); throw Refuse("uninstall_ledger_mismatch", "encoding", e); }
-                ownershipSha256 = UninstallNative.Sha256(bytes);
-                if (ledgerId != claim.OwnershipIdentity || ownershipSha256 != claim.OwnershipSha256) { lh.Dispose(); throw Refuse("uninstall_ledger_mismatch", "ledger changed after BIND1"); }
-                try { BuildOrder(ownershipJson); } catch { lh.Dispose(); throw; }
-                Entry ledger = entries[entries.Count - 2];
-                ledger.Handle = lh; ledger.Identity = ledgerId;
+                try
+                {
+                    Hook("acquire.ledger_opened", sequence, OwnershipFile);
+                    string ledgerId = WindowsOwnedFile.CheckHandle(lh, ledgerPath);
+                    byte[] bytes;
+                    try { bytes = UninstallNative.ReadHandle(lh, 16 * 1024 * 1024); } catch (Exception e) { throw Refuse("uninstall_ledger_unavailable", e.Message, e); }
+                    if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) throw Refuse("uninstall_ledger_mismatch", "byte order mark");
+                    try { ownershipJson = new UTF8Encoding(false, true).GetString(bytes); } catch (Exception e) { throw Refuse("uninstall_ledger_mismatch", "encoding", e); }
+                    ownershipSha256 = UninstallNative.Sha256(bytes);
+                    if (ledgerId != claim.OwnershipIdentity || ownershipSha256 != claim.OwnershipSha256) throw Refuse("uninstall_ledger_mismatch", "ledger changed after BIND1");
+                    BuildOrder(ownershipJson);
+                    Entry ledger = entries[entries.Count - 2];
+                    ledger.Handle = lh; ledger.Identity = ledgerId;
+                    lh = null;   // ownership transferred: ReleaseAll() now releases it with every entry
+                }
+                finally { if (lh != null) lh.Dispose(); }
                 // The BIND1 claim must name exactly this ledger's Host set.
                 Dictionary<string, int> claimed = new Dictionary<string, int>(StringComparer.Ordinal);
                 for (int i = 0; i < claim.HostPaths.Length; i++) claimed[claim.HostPaths[i]] = i;
@@ -703,7 +837,8 @@ namespace CodexManager.Installation
                 Entry ledger = entries[entries.Count - 2];
                 if (!ledger.Consumed)
                 {
-                    ledger.Handle = OpenOwned(ledger.Full, OwnershipFile, OwnedFileAccess);
+                    ledger.Handle = OpenOwned(ledger.Full, OwnershipFile, OwnedFileAccess);   // registered at once
+                    Hook("acquire.ledger_opened", sequence, OwnershipFile);
                     if (WindowsOwnedFile.CheckHandle(ledger.Handle, ledger.Full) != ledger.Identity) throw Refuse("uninstall_ledger_mismatch", "ledger native identity differs from the receipt");
                     if (!UninstallNative.BytesEqual(UninstallNative.ReadHandle(ledger.Handle, 16 * 1024 * 1024), Encoding.UTF8.GetBytes(ownershipJson))) throw Refuse("uninstall_ledger_mismatch", "ledger content differs from the authenticated original");
                 }
@@ -1000,6 +1135,7 @@ namespace CodexManager.Installation
             if (receipt != null && receipt.Handle != null) receipt.Handle.Dispose();
             foreach (Pin d in directories) d.Handle.Dispose();
             foreach (Pin a in ancestors) a.Handle.Dispose();
+            if (store != null) store.Release();
         }
 
         // Releases only this transaction's own handles. No held handle carries a delete

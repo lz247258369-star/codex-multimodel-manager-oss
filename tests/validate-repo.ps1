@@ -442,7 +442,7 @@ if (Test-Path -LiteralPath $compositionUninstallValidator -PathType Leaf) {
     }
     finally { $ErrorActionPreference = $previousPreference }
     foreach ($line in $compositionUninstallOutput) {
-        if ([string]$line -match '^COMPOSITION_UNINSTALL_(SUMMARY|CLAIMS|FEASIBILITY|TIMING|DIRECTORIES|CLEANUP) ') { Write-Host ([string]$line) }
+        if ([string]$line -match '^COMPOSITION_UNINSTALL_(SUMMARY|CLAIMS|FEASIBILITY|TIMING|DIRECTORIES|STORE|CLEANUP) ') { Write-Host ([string]$line) }
     }
     if ($compositionUninstallExit -eq 0) { Add-Pass "Router composition uninstall validation passed" }
     else { Add-Fail "Router composition uninstall validation failed (exit $compositionUninstallExit)"; Write-Host ($compositionUninstallOutput | Out-String) }
