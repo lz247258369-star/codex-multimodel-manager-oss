@@ -1514,6 +1514,26 @@ $script:RegisteredSlices = @(
             "tests/validate-router-stopped-lease.ps1" = "bhfi_layout="
         }
     }
+    # LR15-PR8-UNINSTALL-REVIEW-FIX: review fix on PR #11. The trusted digest store writes a NEW per-write temporary file (CREATE_NEW,
+    # share 0; identity, links, reparse state, volume and final path proven on the handle; committed by renaming that handle, read back as
+    # the same file) inside a store directory pinned for the whole transaction; the fresh-path ledger handle is released by try/finally
+    # until registered. DS/LH REAL regressions, exact SetFileInformationByHandle check, CI filter passes COMPOSITION_UNINSTALL_STORE.
+    [pscustomobject]@{
+        Name      = "LR15-PR8-UNINSTALL-REVIEW-FIX"
+        Base      = "fbc848fe9251d0e2b0cac0205f4ed72edc3a57ab"
+        Tip       = "72617d648f7d6c476c0534f5da1a8494135881ad"
+        Artifacts = @(
+            "docs/ROUTER_UNINSTALL_TRANSACTION.md",
+            "installer/scripts/router-uninstall-transaction.cs",
+            "tests/validate-repo.ps1",
+            "tests/validate-router-composition-uninstall.ps1")
+        Markers   = @{
+            "docs/ROUTER_UNINSTALL_TRANSACTION.md" = "Store boundary and write path:"
+            "installer/scripts/router-uninstall-transaction.cs" = "internal static string CreateWriteCommit("
+            "tests/validate-repo.ps1" = "DIRECTORIES|STORE|CLEANUP"
+            "tests/validate-router-composition-uninstall.ps1" = "COMPOSITION_UNINSTALL_STORE"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
