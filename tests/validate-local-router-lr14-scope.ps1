@@ -1534,6 +1534,16 @@ $script:RegisteredSlices = @(
             "tests/validate-router-composition-uninstall.ps1" = "COMPOSITION_UNINSTALL_STORE"
         }
     }
+    [pscustomobject]@{
+        Name      = "LR15-PR8-CI-TIMEOUT-FIX"
+        Base      = "f1c30aeedb430497f6381d896933ae1edbbd9fcc"
+        Tip       = "eb0fd0331bd295a138154a5da903f5599574cfe3"
+        Artifacts = @(
+            ".github/workflows/ci.yml")
+        Markers   = @{
+            ".github/workflows/ci.yml" = "timeout-minutes: 90"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
