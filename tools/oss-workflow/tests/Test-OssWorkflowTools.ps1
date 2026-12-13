@@ -717,7 +717,14 @@ try {
     Assert $prefixOk "W2 all $($baseSteps.Count) steps defined at $($baselineCommit.Substring(0, 7)) are an unchanged, in-order prefix of ci.yml"
     $headerNow = ($ciText.Replace("`r`n", "`n") -split "`n      - name:")[0]
     $headerBase = ($baseYml.Replace("`r`n", "`n") -split "`n      - name:")[0]
-    Assert ($headerNow -ceq $headerBase) 'W2 triggers, permissions, concurrency, job name, runner and timeout are unchanged'
+    $oldTimeout = '    timeout-minutes: 35'
+    $approvedTimeout = '    timeout-minutes: 90'
+    $gatePrefix = "`n  development-gate:`n    name: development-gate`n    runs-on: windows-latest`n"
+    $timeoutKey = '(?m)^[ \t]*timeout-minutes[ \t]*:'
+    Assert ($headerBase.Contains($gatePrefix + $oldTimeout + "`n") -and [regex]::Matches($headerBase, $timeoutKey).Count -eq 1) 'W2 historical development-gate has exactly one 35-minute timeout'
+    $expectedHeader = $headerBase.Replace($oldTimeout, $approvedTimeout)
+    Assert ($headerNow.Contains($gatePrefix + $approvedTimeout + "`n") -and [regex]::Matches($ciText, $timeoutKey).Count -eq 1) 'W2 development-gate requires exactly one 90-minute timeout'
+    Assert ($headerNow -ceq $expectedHeader) 'W2 full workflow header is unchanged except the approved development-gate timeout increase from 35 to 90 minutes'
     $added = @($steps | Select-Object -Skip $baseSteps.Count | ForEach-Object { $_.name })
     Assert (($added -join '|') -ceq 'Run commit identity privacy validation|Run model candidate intake validation|Run OSS workflow tools regression') "W2 exactly the three OSS-M4-2 steps are appended ($($added.Count))"
     Assert ($ciText.Contains('./tools/oss-workflow/Test-CommitIdentityPrivacy.ps1 -RepositoryRoot $PWD -CommitRangeFromGitHubEvent') -and $ciText -notmatch '(?m)^\s+continue-on-error\s*:') 'W2 the identity step uses the explicit commit-range mode and no step sets continue-on-error'
