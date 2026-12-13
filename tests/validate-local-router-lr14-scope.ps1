@@ -1544,6 +1544,16 @@ $script:RegisteredSlices = @(
             ".github/workflows/ci.yml" = "timeout-minutes: 90"
         }
     }
+    [pscustomobject]@{
+        Name      = "LR15-PR8-CI-TIMEOUT-W2-FIX"
+        Base      = "dac180a11b748ae4016c4c1fed18c3674509e322"
+        Tip       = "ab08a686f0827374af6b3ae624e5c3c41d79bc4f"
+        Artifacts = @(
+            "tools/oss-workflow/tests/Test-OssWorkflowTools.ps1")
+        Markers   = @{
+            "tools/oss-workflow/tests/Test-OssWorkflowTools.ps1" = "W2 full workflow header is unchanged except the approved development-gate timeout increase from 35 to 90 minutes"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
