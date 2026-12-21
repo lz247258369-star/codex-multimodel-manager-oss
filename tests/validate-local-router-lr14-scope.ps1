@@ -1554,6 +1554,20 @@ $script:RegisteredSlices = @(
             "tools/oss-workflow/tests/Test-OssWorkflowTools.ps1" = "W2 full workflow header is unchanged except the approved development-gate timeout increase from 35 to 90 minutes"
         }
     }
+    [pscustomobject]@{
+        Name      = "LR15-PR8-RESUME-01"
+        Base      = "857d62b8fbd7ad6343cf0fff568aea70ff5d1c20"
+        Tip       = "844a4293aeabca5c8ec48ad4ea06c8dc3768d2d9"
+        Artifacts = @(
+            "tests/composition-uninstall-isolation.ps1",
+            "tests/validate-router-composition-isolation-regression.ps1",
+            "tests/validate-router-composition-uninstall.ps1")
+        Markers   = @{
+            "tests/composition-uninstall-isolation.ps1" = "function Test-CuUserUnchanged"
+            "tests/validate-router-composition-isolation-regression.ps1" = "CU_ISOLATION_REGRESSION"
+            "tests/validate-router-composition-uninstall.ps1" = "function Assert-CuEnvironment"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
