@@ -155,6 +155,9 @@ public static class CuTestNative {
 }
 Assert-True ([CuTestNative]::StructSize() -eq 52 -and [CuTestNative]::Offset('v') -eq 28 -and [CuTestNative]::Offset('l') -eq 40 -and [CuTestNative]::Offset('il') -eq 48) '[UNIT] test BY_HANDLE_FILE_INFORMATION layout is the native one (52 bytes; volume@28, links@40, index-low@48)'
 
+. (Join-Path $PSScriptRoot 'composition-uninstall-isolation.ps1')
+Assert-CuDirectory ([IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()))
+if ([IO.Path]::GetTempPath().Contains("'") -or $scripts.Contains("'")) { throw 'CU isolation: unsafe script path' }
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('lr15-cu-' + $runId)
 $null = New-Item -ItemType Directory -Path $temp
 $startedHomes = [Collections.Generic.List[string]]::new()
@@ -188,11 +191,16 @@ function New-PrivateHome {
 }
 function Get-OwnerPath([string]$CodexHome) { Join-Path $CodexHome 'multimodel-manager\local-router\runtime\router.pid.json' }
 function Get-EndpointPath([string]$CodexHome) { Join-Path $CodexHome 'multimodel-manager\local-router\runtime\router.control.json' }
+function Assert-CuEnvironment {
+    Assert-CuHome $temp @($fixtureHome) $env:CODEX_HOME
+}
 function Invoke-Lifecycle([string]$CodexHome, [string]$Action, [string[]]$Extra = @()) {
+    Assert-CuEnvironment
+    Assert-CuHome $temp $startedHomes $CodexHome
     $script:Counter++
     $out = Join-Path $temp "lifecycle$($script:Counter).out"; $err = Join-Path $temp "lifecycle$($script:Counter).err"
-    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $lifecycleScript, '-Action', $Action, '-CodexHome', $CodexHome, '-AsJson') + $Extra
-    $process = Start-Process -FilePath $pwsh -ArgumentList $arguments -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+    $arguments = @('-NonInteractive', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $lifecycleScript + '"'), '-Action', $Action, '-CodexHome', ('"' + $CodexHome + '"'), '-AsJson') + $Extra
+    $process = Start-Process -FilePath $pwsh -ArgumentList $arguments -Environment @{ CODEX_HOME = $CodexHome } -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
     $null = $process.Handle
     if (-not $process.WaitForExit(300000)) { throw "lifecycle controller did not exit: $Action" }
     $code = $process.ExitCode; $process.Dispose()
@@ -207,6 +215,7 @@ function Start-InstalledHost([string]$CodexHome, $Target) {
         '-ExpectedPackageSha256', $hostReceipt.package_sha256, '-ExpectedVersion', '3.8.0', '-ExpectedSourceCommit', $commit)
 }
 function Stop-InstalledHost([string]$CodexHome) {
+    Assert-CuHome $temp $startedHomes $CodexHome
     $deadline = [DateTime]::UtcNow.AddSeconds(90)
     while (-not (Test-Path -LiteralPath (Get-EndpointPath $CodexHome)) -and (Test-Path -LiteralPath (Get-OwnerPath $CodexHome)) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
     $result = $null
@@ -221,10 +230,14 @@ function Start-Direct([string]$Kind, [string]$CodexHome, $Target, [bool]$Suspend
     $app = if ($Kind -eq 'apphost') { Join-Path $Target.hostRoot 'Router.Host.exe' } else { $dotnet }
     $cmd = if ($Kind -eq 'apphost') { '"' + $app + '"' } else { '"' + $dotnet + '" "' + (Join-Path $Target.hostRoot 'Router.Host.dll') + '"' }
     $script:HostStarts++
-    $previous = $env:CODEX_HOME; $env:CODEX_HOME = $CodexHome
-    try { $p = $null; $err = [CuTestNative]::Spawn($app, $cmd, $Target.hostRoot, $Suspended, [ref]$p) } finally { $env:CODEX_HOME = $previous }
-    if ($p) { $spawned.Add($p) }
-    return [pscustomobject]@{ err = $err; p = $p }
+    Assert-CuEnvironment
+    $attempt = Invoke-CuWithHome $temp $startedHomes $CodexHome {
+        $p = $null
+        $err = [CuTestNative]::Spawn($app, $cmd, $Target.hostRoot, $Suspended, [ref]$p)
+        [pscustomobject]@{ err = $err; p = $p }
+    }
+    if ($attempt.p) { $spawned.Add($attempt.p) }
+    return $attempt
 }
 function Wait-Endpoint([string]$CodexHome, $Process) {
     $deadline = [DateTime]::UtcNow.AddSeconds(90)
@@ -258,31 +271,33 @@ function Assert-NoStarts($Target, [string]$Label) {
     }
 }
 
-$userCodexConfig = Join-Path $HOME '.codex\config.toml'
-function Get-UserConfigStamp {
-    if (Test-Path -LiteralPath $userCodexConfig -PathType Leaf) { $i = Get-Item -LiteralPath $userCodexConfig -Force; return "$($i.Length):$($i.LastWriteTimeUtc.Ticks)" }
-    return 'absent'
-}
-$userConfigBefore = Get-UserConfigStamp
-$userRuntimeBefore = Test-Path -LiteralPath (Join-Path $HOME '.codex\multimodel-manager\local-router\runtime\router.pid.json')
+$userDirectory = Join-Path $HOME '.codex'
+$userBefore = Get-CuUserStamp $userDirectory
+$checkedUser = $false
 
 try {
-    $env:CODEX_HOME = New-Dir 'codex-env'
+    $fixtureHome = New-Dir 'codex-env'
+    $env:CODEX_HOME = $fixtureHome
+    Assert-CuEnvironment
     [Environment]::SetEnvironmentVariable('CODEX_LOCAL_ROUTER_TOKEN', 'lr15-composition-uninstall-validator-token', 'Process')
     $hostsBefore = @(Get-TestHostProcesses).Count
     $dotnetCommand = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     $dotnet = if ($env:DOTNET_ROOT -and (Test-Path -LiteralPath (Join-Path $env:DOTNET_ROOT 'dotnet.exe'))) { Join-Path $env:DOTNET_ROOT 'dotnet.exe' } elseif ($dotnetCommand) { $dotnetCommand.Source } else { throw 'dotnet host required' }
 
     $clone = Join-Path $temp 'src'
+    Assert-CuEnvironment
     & git clone --no-hardlinks --quiet $RepositoryRoot $clone
     if ($LASTEXITCODE) { throw 'Temporary Git clone failed' }
+    Assert-CuEnvironment
     $commit = (& git -C $clone rev-parse HEAD).Trim()
     $publishTimer = [Diagnostics.Stopwatch]::StartNew()
+    Assert-CuEnvironment
     $hostReceipt = New-RouterHostRelease -SourceRoot $clone -SourceCommit $commit -OutputRoot (New-Dir 'h') -Version '3.8.0'
     $publishTimer.Stop()
     $pr6Out = New-Dir 'p'
     $command = "& '$pr6Builder' -SourceRoot '$clone' -OutputRoot '$pr6Out' -Version '3.8.0' -Include @('README.md','installer/ONE_CLICK_SETUP.cmd') -EntryPoints @('installer/ONE_CLICK_SETUP.cmd'); exit `$LASTEXITCODE"
-    $null = & $pwsh -NoLogo -NoProfile -Command $command 2>&1
+    Assert-CuEnvironment
+    $null = & $pwsh -NonInteractive -NoLogo -NoProfile -Command $command 2>&1
     if ($LASTEXITCODE -ne 0) { throw 'PR6 fixture build failed' }
     $pr6Root = (Get-ChildItem -LiteralPath $pr6Out -Directory | Select-Object -First 1).FullName
     $pr6Manifest = Get-Content -LiteralPath (Join-Path $pr6Root 'release-manifest.json') -Raw | ConvertFrom-Json
@@ -315,12 +330,14 @@ try {
     function Invoke-Uninstall($Target, [string]$Store, [hashtable]$Extra = @{}) {
         $a = @{ PackageRoot = $composition; InstallRoot = $Target.root; ExpectedPackageSha256 = $digest; ExpectedInstallationId = $Target.id; Execute = $true; LifecycleGuard = $guard; TrustedDigestStore = $Store; Confirm = $false }
         foreach ($k in $Extra.Keys) { $a[$k] = $Extra[$k] }
+        Assert-CuEnvironment
         Uninstall-RouterOwnedPackage @a
     }
     function Get-Seq([int]$Index, [string]$State) { if ($State -eq 'pending') { return 2 * $Index + 1 } else { return 2 * $Index + 2 } }
     # A dedicated child test process runs one uninstall; it may exit BY ITSELF at a test point
     # (Environment.Exit, never a kill) or pause there on a named event until released.
     function Start-ChildUninstall($Target, [string]$Store, [string]$ExitAt = '', [string]$PauseAt = '', [switch]$Decline, [string]$ScriptsRoot = $scripts) {
+        Assert-CuEnvironment
         $script:Counter++
         $tag = "child$($script:Counter)"
         $file = Join-Path $temp "$tag.ps1"; $out = Join-Path $temp "$tag.out"; $err = Join-Path $temp "$tag.err"; $in = Join-Path $temp "$tag.in"
@@ -328,6 +345,7 @@ try {
         $confirm = if ($Decline) { '-Confirm' } else { '-Confirm:$false' }
         Set-Content -LiteralPath $file -Encoding utf8NoBOM -Value @"
 `$ErrorActionPreference = 'Stop'
+if (`$env:CODEX_HOME -cne '$fixtureHome' -or -not [IO.Directory]::Exists(`$env:CODEX_HOME)) { throw 'CU isolation: child CODEX_HOME mismatch' }
 Import-Module '$(Join-Path $ScriptsRoot 'router-stopped-lease.psm1')'
 Import-Module '$(Join-Path $ScriptsRoot 'router-install-ownership.psm1')'
 `$g = New-RouterStoppedLeaseGuard -CompositionRoot '$composition' -ExpectedCompositionSha256 '$digest'
@@ -347,8 +365,10 @@ catch { `$m = `$_.Exception.Message; if (`$_.Exception.InnerException) { `$m += 
 "@
         $reached = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, $reachedName)
         $go = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, $goName)
-        $params = @{ FilePath = $pwsh; ArgumentList = @('-NoProfile', '-File', $file); PassThru = $true; NoNewWindow = $true; RedirectStandardOutput = $out; RedirectStandardError = $err }
+        $params = @{ Environment = @{ CODEX_HOME = $fixtureHome }; FilePath = $pwsh; ArgumentList = @('-NoProfile', '-File', ('"' + $file + '"')); PassThru = $true; NoNewWindow = $true; RedirectStandardOutput = $out; RedirectStandardError = $err }
         if ($Decline) { Set-Content -LiteralPath $in -Value 'N'; $params.RedirectStandardInput = $in }
+        else { $params.ArgumentList = @('-NonInteractive') + $params.ArgumentList }
+        Assert-CuEnvironment
         $proc = Start-Process @params
         $null = $proc.Handle
         $child = [pscustomobject]@{ Process = $proc; Out = $out; Err = $err; Reached = $reached; Go = $go; ExitCode = $null; Text = ''; Paused = $false }
@@ -432,11 +452,14 @@ catch { `$m = `$_.Exception.Message; if (`$_.Exception.InnerException) { `$m += 
     if (Test-Case 'J-M') {
         $j = New-Install; $storeJ = New-Store
         Assert-Refused { Invoke-Uninstall $j $storeJ @{ ExpectedInstallationId = [guid]::NewGuid() } } '[REAL] J: wrong InstallationId refused' ''
+        Assert-CuEnvironment
         Assert-Refused { $guard.BeginUninstall($j.root, [guid]::NewGuid(), $digest, $storeJ) } '[REAL] J: the guard refuses a foreign InstallationId' 'uninstall_identity_unverified'
         Assert-Refused { Invoke-Uninstall $j $storeJ @{ ExpectedPackageSha256 = ('0' * 64) } } '[REAL] K: wrong composition digest refused' 'composition_ledger_digest_mismatch|digest'
+        Assert-CuEnvironment
         Assert-Refused { $guard.BeginUninstall($j.root, $j.id, ('1' * 64), $storeJ) } '[REAL] K: the guard refuses a digest other than its trusted composition' 'uninstall_identity_mismatch'
         $other = New-Install
         Assert-Refused { Invoke-Uninstall $j $storeJ @{ InstallRoot = $other.root } } '[REAL] wrong root (another installation) refused' ''
+        Assert-CuEnvironment
         Assert-Refused { $guard.BeginUninstall($j.root + '\', $j.id, $digest, $storeJ) } '[REAL] non-canonical install root refused' 'uninstall_input_invalid'
         $src = Join-Path $j.root ($j.nonHost | Where-Object { $_.StartsWith('source/') } | Select-Object -First 1)
         $bytes = [IO.File]::ReadAllBytes($src); $flip = [byte[]]$bytes.Clone(); $flip[0] = [byte]($flip[0] -bxor 0xff); [IO.File]::WriteAllBytes($src, $flip)
@@ -843,7 +866,9 @@ catch { `$m = `$_.Exception.Message; if (`$_.Exception.InnerException) { `$m += 
         Assert-True ((Test-Path -LiteralPath $raceRoot -PathType Container) -and @(Get-ChildItem -LiteralPath $raceRoot -Force).Count -eq 0) '[REAL] X: the racing target is untouched (nothing merged into it)'
         # Y: DryRun / WhatIf / ShouldProcess declined.
         $y = New-Install; $storeY = New-Store
+        Assert-CuEnvironment
         $dry = Uninstall-RouterOwnedPackage -PackageRoot $composition -InstallRoot $y.root -ExpectedPackageSha256 $digest -ExpectedInstallationId $y.id -TrustedDigestStore $storeY
+        Assert-CuEnvironment
         $wi = Uninstall-RouterOwnedPackage -PackageRoot $composition -InstallRoot $y.root -ExpectedPackageSha256 $digest -ExpectedInstallationId $y.id -TrustedDigestStore $storeY -Execute -LifecycleGuard $guard -WhatIf
         Assert-True ($dry.status -ceq 'DryRun' -and $dry.mode -ceq 'Fresh' -and @($dry.plan.delete_files).Count -eq $y.n -and $wi.status -ceq 'DryRun') '[REAL] Y: DryRun and -WhatIf return the plan only'
         $dc = Invoke-Child $y $storeY -Decline
@@ -851,12 +876,14 @@ catch { `$m = `$_.Exception.Message; if (`$_.Exception.InnerException) { `$m += 
         Assert-True (@(Get-Present $y).Count -eq $y.n -and -not (Test-Path -LiteralPath (Get-ReceiptPath $y)) -and @(Get-ChildItem -LiteralPath $storeY -Force).Count -eq 0 -and (Get-HeldCount $y) -eq 0) '[REAL] Y: DryRun, WhatIf and Declined deleted nothing and wrote no receipt or trusted record'
         Assert-Refused { Invoke-Uninstall $y $storeY @{ LifecycleGuard = ([pscustomobject]@{ State = 'Stopped' }) } } '[REAL] Y: a status object is not a transaction guard' 'composition_uninstall_transaction_guard_required'
         $leaseOnly = [CodexManager.Installation.WindowsStoppedLeaseGuard]::new([Func[string, string, string, guid, CodexManager.Installation.StoppedLeaseIdentity]]$verify, $composition, $digest)
+        Assert-CuEnvironment
         $lease = $leaseOnly.AcquireStopped($y.root, $y.id)
         try {
             Assert-True ($lease.State -ceq 'Held' -and -not ($lease -is [CodexManager.Installation.IRouterUninstallTransactionGuard])) '[REAL] the unchanged stopped lease is still granted for a complete installation'
         } finally { $lease.Dispose() }
         Assert-Refused { Invoke-Uninstall $y $storeY @{ TrustedDigestStore = '' } } '[REAL] a composition uninstall without a trusted digest store is refused' 'composition_uninstall_digest_store_required'
         $mid = Invoke-Child $y $storeY -ExitAt "delete.before_disposition|*|$($y.nonHost[1])"
+        Assert-CuEnvironment
         $dryRec = Uninstall-RouterOwnedPackage -PackageRoot $composition -InstallRoot $y.root -ExpectedPackageSha256 $digest -ExpectedInstallationId $y.id -TrustedDigestStore $storeY
         Assert-True ($mid.ExitCode -eq 77 -and $dryRec.status -ceq 'DryRun' -and $dryRec.mode -ceq 'Recovery' -and @($dryRec.plan.delete_files).Count -eq $y.n) '[REAL] Y: a recovery DryRun authenticates the receipt and plans without writing'
         # Z: abnormal exit releases every resource; a Host started from the partial installation blocks recovery until stopped.
@@ -909,6 +936,7 @@ catch { `$m = `$_.Exception.Message; if (`$_.Exception.InnerException) { `$m += 
         Write-Host "COMPOSITION_UNINSTALL_DIRECTORIES $ancestorText"
         Assert-True ($pr.status -ceq 'Completed' -and @($script:H.ancestors.Values | Where-Object { $_ -eq 0 }).Count -eq 0) "[REAL] the install root, its parent, owned and Host directories cannot be renamed during the transaction [$ancestorText]"
         $hc2 = New-Install; $storeHc = New-Store
+        Assert-CuEnvironment
         $tx = $guard.BeginUninstall($hc2.root, $hc2.id, $digest, $storeHc)
         try {
             $entriesField = $txType.GetField('entries', [Reflection.BindingFlags]'NonPublic,Instance')
@@ -924,6 +952,7 @@ catch { `$m = `$_.Exception.Message; if (`$_.Exception.InnerException) { `$m += 
         Assert-True ($hcr.status -ceq 'Completed' -and $hcr.mode -ceq 'Recovery') '[REAL] the broken transaction is recovered by a new trusted transaction'
         # The transaction is not a stopped lease and cannot be used as one.
         $q = New-Install; $storeQ = New-Store
+        Assert-CuEnvironment
         $tx = $guard.BeginUninstall($q.root, $q.id, $digest, $storeQ)
         try {
             $snap = Join-Path (New-Dir 'q') 'owned.bin'; [IO.File]::WriteAllBytes($snap, [byte[]](1..64)); $snapSha = Get-Sha $snap
@@ -932,12 +961,15 @@ catch { `$m = `$_.Exception.Message; if (`$_.Exception.InnerException) { `$m += 
             Assert-True ((Test-Path -LiteralPath $snap) -and $tx.State -ceq 'Active' -and $tx.Mode -ceq 'Fresh' -and (Get-HeldCount $q) -eq $q.n) '[REAL] an Active transaction holds every owned file exclusively (and deleted nothing yet)'
         } finally { $tx.Dispose() }
         Assert-True ((Get-HeldCount $q) -eq 0 -and @(Get-Present $q).Count -eq $q.n -and @(Get-ChildItem -LiteralPath $storeQ -Force).Count -eq 0) '[REAL] Dispose before Execute deletes nothing and writes nothing'
+        Assert-CuEnvironment
         Assert-Refused { $guard.BeginUninstall($q.root, [guid]::Empty, $digest, $storeQ) } '[UNIT] empty InstallationId refused' 'uninstall_(input_invalid|identity)'
         Assert-Refused { $txType::Inspect($q.root, $q.id, 'xyz', $storeQ) } '[UNIT] malformed package digest refused' 'uninstall_input_invalid'
+        Assert-CuEnvironment
         Assert-Refused { $guard.BeginUninstall($q.root, $q.id, $digest, (Join-Path $temp 'no-such-store')) } '[UNIT] a missing digest store is refused' 'uninstall_input_invalid'
         # Package and executor inside the uninstall tree.
         $inside = Join-Path $q.root 'pkg-copy'
         Copy-Item -LiteralPath $composition -Destination $inside -Recurse
+        Assert-CuEnvironment
         Assert-Refused { Uninstall-RouterOwnedPackage -PackageRoot $inside -InstallRoot $q.root -ExpectedPackageSha256 $digest -ExpectedInstallationId $q.id -TrustedDigestStore $storeQ -Execute -LifecycleGuard $guard -Confirm:$false } '[REAL] a package inside the uninstall tree is refused' 'outside the uninstall tree|overlap|inside_untrusted'
         $execCopy = Join-Path $q.root 'executor'
         Copy-Item -LiteralPath $scripts -Destination $execCopy -Recurse
@@ -947,16 +979,21 @@ catch { `$m = `$_.Exception.Message; if (`$_.Exception.InnerException) { `$m += 
         # Old PR8 standalone (PR6) package: unchanged path; the digest store is refused for it.
         $pr6Install = Join-Path (New-Dir 'i') 'install'
         $pr6Receipt = Install-RouterOwnedPackage -PackageRoot $pr6Root -InstallRoot $pr6Install -ExpectedPackageSha256 $pr6Manifest.package_sha256
+        Assert-CuEnvironment
         $pr6Dry = Uninstall-RouterOwnedPackage -PackageRoot $pr6Root -InstallRoot $pr6Install -ExpectedPackageSha256 $pr6Manifest.package_sha256 -ExpectedInstallationId $pr6Receipt.installation_id
         Assert-True ($pr6Dry.status -ceq 'DryRun' -and -not ($pr6Dry.PSObject.Properties.Name -contains 'mode')) '[REAL] the PR6 (standalone PR8) package keeps its unchanged dry-run path'
+        Assert-CuEnvironment
         Assert-Refused { Uninstall-RouterOwnedPackage -PackageRoot $pr6Root -InstallRoot $pr6Install -ExpectedPackageSha256 $pr6Manifest.package_sha256 -ExpectedInstallationId $pr6Receipt.installation_id -TrustedDigestStore $storeQ } '[REAL] the trusted digest store is refused for a PR6 package' 'applies only to a composition'
+        Assert-CuEnvironment
         Assert-Refused { Uninstall-RouterOwnedPackage -PackageRoot $pr6Root -InstallRoot $pr6Install -ExpectedPackageSha256 $pr6Manifest.package_sha256 -ExpectedInstallationId $pr6Receipt.installation_id -Execute -Confirm:$false -LifecycleGuard $guard } '[REAL] PR6 execution with the real guard still requires a stopped lease (BIND1 refuses a non-composition)' 'stopped_lease_refused'
     }
 
     # --- environment ------------------------------------------------------------------------
     $installedDefaults = Get-Content -LiteralPath (Join-Path $composition 'router-host/config/router.defaults.json') -Raw | ConvertFrom-Json
     Assert-True ($installedDefaults.mode -ceq 'direct' -and $installedDefaults.local_router.enabled -eq $false) '[REAL] R: composed Host defaults remain Direct Mode / Router disabled'
-    Assert-True ((Get-UserConfigStamp) -ceq $userConfigBefore -and (Test-Path -LiteralPath (Join-Path $HOME '.codex\multimodel-manager\local-router\runtime\router.pid.json')) -eq $userRuntimeBefore) '[REAL] the real user Codex configuration and runtime were not touched'
+    $unchanged = Test-CuUserUnchanged $userBefore (Get-CuUserStamp $userDirectory)
+    $checkedUser = $true
+    Assert-True $unchanged '[REAL] the real user Codex configuration and runtime were not touched'
     foreach ($p in $spawned) { $p.Resume(); $null = $p.WaitExit(90000) }
     Assert-True (@(Get-TestHostProcesses).Count -eq $hostsBefore) '[REAL] every Host this run started has exited (graceful Stop or refused start); none was killed'
 
@@ -969,18 +1006,24 @@ catch { `$m = `$_.Exception.Message; if (`$_.Exception.InnerException) { `$m += 
     Write-Host 'Router composition uninstall validation PASSED'
 }
 finally {
-    Clear-TxHook
-    foreach ($c in $children) { try { $null = $c.Go.Set() } catch { } }
-    foreach ($c in $children) { try { $null = $c.Process.WaitForExit(120000) } catch { } }
-    foreach ($p in $spawned) { try { $p.Resume() } catch { } }
-    foreach ($h in $startedHomes) {
-        if (Test-Path -LiteralPath (Get-OwnerPath $h)) {
-            try { $null = Stop-InstalledHost $h } catch { Write-Host "cleanup stop failed for a test home: $($_.Exception.Message)" }
+    try {
+        Clear-TxHook
+        foreach ($c in $children) { try { $null = $c.Go.Set() } catch { } }
+        foreach ($c in $children) { try { $null = $c.Process.WaitForExit(120000) } catch { } }
+        foreach ($p in $spawned) { try { $p.Resume() } catch { } }
+        foreach ($h in $startedHomes) {
+            if (Test-Path -LiteralPath (Get-OwnerPath $h)) {
+                try { $null = Stop-InstalledHost $h } catch { Write-Host "cleanup stop failed for a test home: $($_.Exception.Message)" }
+            }
+        }
+        foreach ($p in $spawned) { try { $null = $p.WaitExit(60000) } catch { } }
+    } finally {
+        $env:CODEX_HOME = $savedCodexHome
+        [Environment]::SetEnvironmentVariable('CODEX_LOCAL_ROUTER_TOKEN', $savedToken, 'Process')
+        if (-not $checkedUser -and -not (Test-CuUserUnchanged $userBefore (Get-CuUserStamp $userDirectory))) {
+            throw 'CU_USER_GUARD changed during exceptional exit'
         }
     }
-    foreach ($p in $spawned) { try { $null = $p.WaitExit(60000) } catch { } }
-    $env:CODEX_HOME = $savedCodexHome
-    [Environment]::SetEnvironmentVariable('CODEX_LOCAL_ROUTER_TOKEN', $savedToken, 'Process')
     $survivors = @(Get-TestHostProcesses)
     $liveChildren = @($children | Where-Object { -not $_.Process.HasExited })
     if ($survivors.Count -or $liveChildren.Count) { Write-Host "COMPOSITION_UNINSTALL_CLEANUP host_processes_still_running=$($survivors.Count) test_processes_still_running=$($liveChildren.Count) (never killed; sandbox kept)" }
