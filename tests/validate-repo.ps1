@@ -391,6 +391,24 @@ if (Test-Path -LiteralPath $identityValidator -PathType Leaf) {
 }
 else { Add-Fail "Missing required path: tests/validate-router-install-identity.ps1" }
 
+# LR15-UPGRADE-PREFLIGHT-01 uses two isolated releases and performs no switch.
+$upgradeValidator = Join-Path $RepositoryRoot "tests/validate-router-upgrade-preflight.ps1"
+if (Test-Path -LiteralPath $upgradeValidator -PathType Leaf) {
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $upgradeOutput = & (Get-Process -Id $PID).Path -NoLogo -NoProfile -NonInteractive -File $upgradeValidator -RepositoryRoot $RepositoryRoot 2>&1
+        $upgradeExit = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previousPreference }
+    foreach ($line in $upgradeOutput) {
+        if ([string]$line -match '^UPGRADE_PREFLIGHT_SUMMARY ') { Write-Host ([string]$line) }
+    }
+    if ($upgradeExit -eq 0) { Add-Pass "Router upgrade preflight validation passed" }
+    else { Add-Fail "Router upgrade preflight validation failed (exit $upgradeExit)"; Write-Host ($upgradeOutput | Out-String) }
+}
+else { Add-Fail "Missing required path: tests/validate-router-upgrade-preflight.ps1" }
+
 # LR15-BIND2 read-only runtime/process binding: one real Host publish, real
 # Hosts started and gracefully stopped through PR10B in isolated homes.
 $runtimeBindingValidator = Join-Path $RepositoryRoot "tests/validate-router-runtime-binding.ps1"
