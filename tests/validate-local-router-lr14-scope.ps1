@@ -1568,6 +1568,26 @@ $script:RegisteredSlices = @(
             "tests/validate-router-composition-uninstall.ps1" = "function Assert-CuEnvironment"
         }
     }
+    [pscustomobject]@{
+        Name      = "LR15-UPGRADE-PREFLIGHT-01"
+        Base      = "53f3b9a1868e60ed43130817a9cd3ac414e3ffbc"
+        Tip       = "5fd76b967d70bb14e4a4e8640d68ee440a498b82"
+        Artifacts = @(
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md",
+            "docs/PROJECT_STATUS.md",
+            "docs/ROUTER_UPGRADE_PREFLIGHT.md",
+            "installer/scripts/router-upgrade-preflight.psm1",
+            "tests/validate-repo.ps1",
+            "tests/validate-router-upgrade-preflight.ps1")
+        Markers   = @{
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md" = "Read-only upgrade and rollback preflight"
+            "docs/PROJECT_STATUS.md" = "LR15-UPGRADE-PREFLIGHT-01 双版本只读预检"
+            "docs/ROUTER_UPGRADE_PREFLIGHT.md" = "Router upgrade and rollback preflight"
+            "installer/scripts/router-upgrade-preflight.psm1" = "function Get-RouterUpgradePreflight"
+            "tests/validate-repo.ps1" = "Router upgrade preflight validation passed"
+            "tests/validate-router-upgrade-preflight.ps1" = "UPGRADE_PREFLIGHT_SUMMARY"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
