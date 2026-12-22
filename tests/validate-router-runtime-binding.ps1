@@ -621,8 +621,8 @@ catch { $result = [string]$_.Exception.Message }
     $guard = [Bind2Guard]::new()
     $case = @{ PackageRoot = $composition; InstallRoot = $install.root; ExpectedPackageSha256 = $digest; ExpectedInstallationId = $install.id }
     $before = Get-TreeHash $install.root
-    Assert-Refused { Uninstall-RouterOwnedPackage @case -Execute -Confirm:$false -LifecycleGuard $guard } '[REAL] L: PR8 still refuses composition uninstall' 'PR6 package verification failed'
-    Assert-Refused { Uninstall-RouterOwnedPackage @case -Execute -Confirm:$false -LifecycleGuard $bound } '[REAL] L: a runtime binding is not accepted as a lifecycle lease' 'PR6 package verification failed|lease'
+    Assert-Refused { Uninstall-RouterOwnedPackage @case -Execute -Confirm:$false -LifecycleGuard $guard } '[REAL] L: PR8 refuses composition uninstall in a session without the uninstall transaction runtime (no lease or PR6 fallback)' 'composition_uninstall_runtime_unavailable'
+    Assert-Refused { Uninstall-RouterOwnedPackage @case -Execute -Confirm:$false -LifecycleGuard $bound } '[REAL] L: a runtime binding is not accepted as a lifecycle lease' 'composition_uninstall_runtime_unavailable|lease'
     $pr6Install = Join-Path (New-Dir 'pi') 'install'
     $pr6Receipt = Install-RouterOwnedPackage -PackageRoot $pr6Root -InstallRoot $pr6Install -ExpectedPackageSha256 $pr6Manifest.package_sha256
     $pr6Before = Get-TreeHash $pr6Install

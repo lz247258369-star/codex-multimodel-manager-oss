@@ -33,9 +33,17 @@ lifecycle integration is a separate authorized task, not a PR8 bypass flag.
 
 LR-15 later added an installation-level guard
 ([Router stopped lease](ROUTER_STOPPED_LEASE.md)) and an internal handle chain
-in `WindowsOwnedFile` shared by the path and lease-handle versions. This
-orchestration is not wired to it: composition uninstall still fails closed and
-the public `Snapshot`/`Delete` contract is unchanged.
+in `WindowsOwnedFile` shared by the path and lease-handle versions. The PR6
+path below is not wired to the lease and the public `Snapshot`/`Delete`
+contract is unchanged.
+
+**Composition packages** (a `release-composition.json` in `PackageRoot`) never
+take the PR6 path described below. They are routed to the separate
+[composition uninstall transaction](ROUTER_UNINSTALL_TRANSACTION.md), which
+requires the transaction runtime, a trusted `IRouterUninstallTransactionGuard`
+and a caller-owned `-TrustedDigestStore` outside the installation, and keeps
+`Router.Host.dll` held until it is the last file deleted. `TrustedDigestStore`
+is refused for a PR6 package. Everything below describes the PR6 path.
 
 ## File deletion boundary
 

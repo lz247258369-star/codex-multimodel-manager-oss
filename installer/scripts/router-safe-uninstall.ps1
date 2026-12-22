@@ -48,11 +48,22 @@ function Uninstall-RouterOwnedPackage {
         # assert a boolean or remember a PID. No default observer guesses safety.
         [object]$LifecycleGuard,
         # A retry/completed run requires the last externally retained digest.
-        [string]$ExpectedProgressSha256 = ''
+        [string]$ExpectedProgressSha256 = '',
+        # LR15-PR8-COMPOSITION-UNINSTALL: caller-owned directory OUTSIDE the installation
+        # where the trusted progress digests of a composition uninstall are persisted.
+        [string]$TrustedDigestStore = ''
     )
     $root = Assert-RouterPlainPath $InstallRoot
     if ($root -eq [IO.Path]::GetPathRoot($root) -or $root.StartsWith('\\') -or
         $root -match '(?i)(^|[\\/])\.codex([\\/]|$)') { throw 'Unsafe uninstall root' }
+    # A composed release is uninstalled only through the explicit uninstall transaction;
+    # the PR6 path below is unchanged and never sees a composition.
+    if (Test-Path -LiteralPath (Join-Path (Assert-RouterPlainPath $PackageRoot) 'release-composition.json')) {
+        return Invoke-RouterCompositionUninstall -Cmdlet $PSCmdlet -PackageRoot $PackageRoot -Root $root -ExpectedPackageSha256 $ExpectedPackageSha256 `
+            -ExpectedInstallationId $ExpectedInstallationId -Execute ([bool]$Execute) -DryRunOnly ([bool]$WhatIfPreference) -LifecycleGuard $LifecycleGuard `
+            -TrustedDigestStore $TrustedDigestStore -ExpectedProgressSha256 $ExpectedProgressSha256
+    }
+    if ($TrustedDigestStore) { throw 'TrustedDigestStore applies only to a composition uninstall' }
     $package = Get-RouterVerifiedPackage $PackageRoot $ExpectedPackageSha256
     if ((Test-RouterContainedPath $root $package.root) -or (Test-RouterContainedPath $root $PSScriptRoot)) {
         throw 'Trusted package and executor must remain outside the uninstall tree for recovery'
@@ -177,4 +188,60 @@ function Uninstall-RouterOwnedPackage {
         if ($stream) { $stream.Dispose() }
         if ($lease) { $lease.Dispose() }
     }
+}
+
+# LR15-PR8-COMPOSITION-UNINSTALL: composition uninstall through the explicit transaction.
+# Authority comes only from the trusted guard's transaction (fresh BIND1 or the PR7/composition
+# recovery chain, native exclusive handles, anchor-last order, per-entry authorization) and the
+# trusted external digest store. Nothing in the package is executed; no directory is deleted.
+function Invoke-RouterCompositionUninstall {
+    param(
+        $Cmdlet, [string]$PackageRoot, [string]$Root, [string]$ExpectedPackageSha256, [guid]$ExpectedInstallationId,
+        [bool]$Execute, [bool]$DryRunOnly, $LifecycleGuard, [string]$TrustedDigestStore, [string]$ExpectedProgressSha256
+    )
+    $package = Get-RouterVerifiedComposition -CompositionRoot $PackageRoot -ExpectedCompositionSha256 $ExpectedPackageSha256
+    if ((Test-RouterPathsOverlap $Root $package.root) -or (Test-RouterContainedPath $Root $PSScriptRoot)) {
+        throw 'Trusted package and executor must remain outside the uninstall tree for recovery'
+    }
+    Assert-RouterTrustedExecutor @($Root)
+    if (@($package.files | Where-Object { $_.path -ieq 'router-uninstall-progress.json' }).Count) { throw 'Package collides with reserved progress receipt' }
+    $transactionType = 'CodexManager.Installation.WindowsUninstallTransaction' -as [type]
+    if (-not $transactionType) { throw 'composition_uninstall_runtime_unavailable: import router-stopped-lease.psm1 first in a new session' }
+    # The trusted digest store is the only source of progress authority: a bare digest
+    # argument or the receipt's own hash is never accepted for a composition.
+    if ($ExpectedProgressSha256) { throw 'composition_uninstall_digest_argument_refused: progress is authenticated only through the trusted digest store' }
+    if (-not $TrustedDigestStore) { throw 'composition_uninstall_digest_store_required' }
+    $store = Assert-RouterPlainPath $TrustedDigestStore
+    if ($store -cne $TrustedDigestStore.TrimEnd([char[]]@('\', '/')) -or -not (Test-Path -LiteralPath $store -PathType Container)) { throw 'composition_uninstall_digest_store_invalid: an existing canonical directory is required' }
+    if ((Test-RouterPathsOverlap $store $Root) -or (Test-RouterPathsOverlap $store $package.root) -or (Test-RouterPathsOverlap $store $PSScriptRoot)) {
+        throw 'composition_uninstall_digest_store_inside_untrusted_tree'
+    }
+    $inspection = $transactionType::Inspect($Root, $ExpectedInstallationId, $ExpectedPackageSha256, $store)
+    $plan = if ($inspection.Mode -ceq 'Fresh') {
+        Get-RouterOwnedRemovalPlan -PackageRoot $PackageRoot -InstallRoot $Root -ExpectedPackageSha256 $ExpectedPackageSha256 -ExpectedInstallationId $ExpectedInstallationId
+    }
+    else {
+        Get-RouterOwnedRemovalPlanCore -PackageRoot $PackageRoot -InstallRoot $Root -ExpectedPackageSha256 $ExpectedPackageSha256 -ExpectedInstallationId $ExpectedInstallationId `
+            -OwnershipJson $inspection.OwnershipJson -MissingOwnedPaths @($inspection.MissingPaths)
+    }
+    if (-not $Execute -or $DryRunOnly) {
+        return [pscustomobject]@{ status = 'DryRun'; execution_permitted = $false; plan = $plan; mode = $inspection.Mode; progress_sha256 = $inspection.ProgressSha256 }
+    }
+    if (-not ($LifecycleGuard -is [CodexManager.Installation.IRouterUninstallTransactionGuard])) { throw 'composition_uninstall_transaction_guard_required: a trusted uninstall transaction guard is required; a stopped lease alone cannot authorize continuous deletion' }
+    $transaction = $LifecycleGuard.BeginUninstall($Root, $ExpectedInstallationId, $ExpectedPackageSha256, $store)
+    try {
+        if (-not ($transaction -is $transactionType) -or $transaction.State -cne 'Active') { throw 'composition_uninstall_transaction_unverified' }
+        if (-not $Cmdlet.ShouldProcess($Root, 'Delete only verified owned files through the uninstall transaction; preserve directories and user files')) {
+            return [pscustomobject]@{ status = 'Declined'; execution_permitted = $false; plan = $plan; mode = $transaction.Mode }
+        }
+        $result = $transaction.Execute()
+        return [pscustomobject]@{
+            status = $result.Status; mode = $transaction.Mode; deleted_files = @($result.DeletedFiles); recovered_absent_files = @($result.RecoveredAbsentFiles)
+            reappeared_paths = @($result.ReappearedPaths); progress_path = $result.ProgressPath; progress_sha256 = $result.ProgressSha256
+            transaction_id = $result.TransactionId; digest_record_path = $result.DigestRecordPath; final_sequence = $result.FinalSequence
+            acquire_ms = $result.AcquireMilliseconds; execute_ms = $result.ExecuteMilliseconds; max_delete_ms = $result.MaxDeleteMilliseconds
+            average_delete_ms = $result.AverageDeleteMilliseconds; start_exclusion = $result.StartExclusion; preserved_directories = $true
+        }
+    }
+    finally { $transaction.Dispose() }
 }

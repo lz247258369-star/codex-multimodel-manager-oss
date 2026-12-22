@@ -123,6 +123,20 @@ namespace CodexManager.Installation
             if (!SetFileInformationByHandle(handle, 4, ref disposition, (uint)Marshal.SizeOf(typeof(Disposition))))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
         }
+        // LR15-PR8-COMPOSITION-UNINSTALL: the same verified-handle chain for the uninstall
+        // transaction. Its own transaction-level authorization (never a stopped lease) runs
+        // immediately before FileDispositionInfo on the caller's handle.
+        internal static void DeleteOpenAuthorized(SafeFileHandle handle, string path, long size, string sha256, string expectedIdentity, Action authorize)
+        {
+            if (CheckHandle(handle, path) != expectedIdentity) throw new IOException("Owned file replaced");
+            CheckContent(handle, size, sha256);
+            if (CheckHandle(handle, path) != expectedIdentity) throw new IOException("Owned file replaced");
+            if (authorize == null) throw new IOException("Uninstall transaction authorization missing");
+            authorize();
+            Disposition disposition = new Disposition { Delete = true };
+            if (!SetFileInformationByHandle(handle, 4, ref disposition, (uint)Marshal.SizeOf(typeof(Disposition))))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
         public static string Snapshot(string path, long size, string sha256)
         {
             using (SafeFileHandle handle = Open(path, false))

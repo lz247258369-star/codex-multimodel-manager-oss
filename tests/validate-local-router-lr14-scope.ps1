@@ -1460,6 +1460,114 @@ $script:RegisteredSlices = @(
             "tests/validate-router-stopped-lease.ps1" = "C5-5: the original PR8 WindowsOwnedFile.Delete refuses a partially consumed real lease"
         }
     }
+    # LR15-PR8-COMPOSITION-UNINSTALL-INTEGRATION: composition uninstall through a separate WindowsUninstallTransaction (not a stopped
+    # lease; lease contract unchanged): fresh BIND1 or externally authenticated recovery, anchor-last order (Router.Host.dll held until
+    # it is the last deletion), PR8 schema-v1 receipt authenticated by a caller-owned trusted digest store, per-entry authorization via
+    # WindowsOwnedFile.DeleteOpenAuthorized, validator + validate-repo hook, stopped lease validator carry-over, docs and status sync.
+    [pscustomobject]@{
+        Name      = "LR15-PR8-COMPOSITION-UNINSTALL-INTEGRATION"
+        Base      = "9ab82293790904a0f5dfa60053e216d23180d04e"
+        Tip       = "5172d22b944531fed03fff67d21a716d15e41b60"
+        Artifacts = @(
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md",
+            "docs/MASTER_ROADMAP.md",
+            "docs/PROJECT_STATUS.md",
+            "docs/ROUTER_HOST_LIFECYCLE.md",
+            "docs/ROUTER_INSTALL_IDENTITY.md",
+            "docs/ROUTER_RELEASE_COMPOSITION.md",
+            "docs/ROUTER_RUNTIME_BINDING.md",
+            "docs/ROUTER_SAFE_UNINSTALL.md",
+            "docs/ROUTER_STOPPED_LEASE.md",
+            "docs/ROUTER_UNINSTALL_TRANSACTION.md",
+            "installer/scripts/router-safe-uninstall.ps1",
+            "installer/scripts/router-stopped-lease.cs",
+            "installer/scripts/router-stopped-lease.psm1",
+            "installer/scripts/router-uninstall-safety.cs",
+            "installer/scripts/router-uninstall-transaction.cs",
+            "tests/validate-repo.ps1",
+            "tests/validate-router-composition-uninstall.ps1",
+            "tests/validate-router-install-identity.ps1",
+            "tests/validate-router-release-composition.ps1",
+            "tests/validate-router-runtime-binding.ps1",
+            "tests/validate-router-stopped-lease.ps1")
+        Markers   = @{
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md" = "LR-15 status — Composition uninstall transaction (in review)"
+            "docs/MASTER_ROADMAP.md" = "PR8 组合包卸载事务（启动锚点最后删除、可信外部进度摘要、部分卸载恢复）"
+            "docs/PROJECT_STATUS.md" = "LR15-PR8-COMPOSITION-UNINSTALL-INTEGRATION"
+            "docs/ROUTER_HOST_LIFECYCLE.md" = "(ROUTER_UNINSTALL_TRANSACTION.md), which also never"
+            "docs/ROUTER_INSTALL_IDENTITY.md" = "transaction authenticates partial-uninstall recovery separately."
+            "docs/ROUTER_RELEASE_COMPOSITION.md" = "PR8 uninstall of a composition is the separate"
+            "docs/ROUTER_RUNTIME_BINDING.md" = "Composition uninstall goes through the"
+            "docs/ROUTER_SAFE_UNINSTALL.md" = "**Composition packages**"
+            "docs/ROUTER_STOPPED_LEASE.md" = "**Complete uninstall transaction**"
+            "docs/ROUTER_UNINSTALL_TRANSACTION.md" = "**Composition Uninstall Transaction v1.**"
+            "installer/scripts/router-safe-uninstall.ps1" = "function Invoke-RouterCompositionUninstall"
+            "installer/scripts/router-stopped-lease.cs" = "IRouterUninstallTransactionGuard"
+            "installer/scripts/router-stopped-lease.psm1" = "VerifyRecovery"
+            "installer/scripts/router-uninstall-safety.cs" = "internal static void DeleteOpenAuthorized("
+            "installer/scripts/router-uninstall-transaction.cs" = "public sealed class WindowsUninstallTransaction"
+            "tests/validate-repo.ps1" = "Router composition uninstall validation passed"
+            "tests/validate-router-composition-uninstall.ps1" = "COMPOSITION_UNINSTALL_SUMMARY"
+            "tests/validate-router-install-identity.ps1" = "composition_uninstall_runtime_unavailable"
+            "tests/validate-router-release-composition.ps1" = "composition_uninstall_runtime_unavailable"
+            "tests/validate-router-runtime-binding.ps1" = "composition_uninstall_runtime_unavailable"
+            "tests/validate-router-stopped-lease.ps1" = "bhfi_layout="
+        }
+    }
+    # LR15-PR8-UNINSTALL-REVIEW-FIX: review fix on PR #11. The trusted digest store writes a NEW per-write temporary file (CREATE_NEW,
+    # share 0; identity, links, reparse state, volume and final path proven on the handle; committed by renaming that handle, read back as
+    # the same file) inside a store directory pinned for the whole transaction; the fresh-path ledger handle is released by try/finally
+    # until registered. DS/LH REAL regressions, exact SetFileInformationByHandle check, CI filter passes COMPOSITION_UNINSTALL_STORE.
+    [pscustomobject]@{
+        Name      = "LR15-PR8-UNINSTALL-REVIEW-FIX"
+        Base      = "fbc848fe9251d0e2b0cac0205f4ed72edc3a57ab"
+        Tip       = "72617d648f7d6c476c0534f5da1a8494135881ad"
+        Artifacts = @(
+            "docs/ROUTER_UNINSTALL_TRANSACTION.md",
+            "installer/scripts/router-uninstall-transaction.cs",
+            "tests/validate-repo.ps1",
+            "tests/validate-router-composition-uninstall.ps1")
+        Markers   = @{
+            "docs/ROUTER_UNINSTALL_TRANSACTION.md" = "Store boundary and write path:"
+            "installer/scripts/router-uninstall-transaction.cs" = "internal static string CreateWriteCommit("
+            "tests/validate-repo.ps1" = "DIRECTORIES|STORE|CLEANUP"
+            "tests/validate-router-composition-uninstall.ps1" = "COMPOSITION_UNINSTALL_STORE"
+        }
+    }
+    [pscustomobject]@{
+        Name      = "LR15-PR8-CI-TIMEOUT-FIX"
+        Base      = "f1c30aeedb430497f6381d896933ae1edbbd9fcc"
+        Tip       = "eb0fd0331bd295a138154a5da903f5599574cfe3"
+        Artifacts = @(
+            ".github/workflows/ci.yml")
+        Markers   = @{
+            ".github/workflows/ci.yml" = "timeout-minutes: 90"
+        }
+    }
+    [pscustomobject]@{
+        Name      = "LR15-PR8-CI-TIMEOUT-W2-FIX"
+        Base      = "dac180a11b748ae4016c4c1fed18c3674509e322"
+        Tip       = "ab08a686f0827374af6b3ae624e5c3c41d79bc4f"
+        Artifacts = @(
+            "tools/oss-workflow/tests/Test-OssWorkflowTools.ps1")
+        Markers   = @{
+            "tools/oss-workflow/tests/Test-OssWorkflowTools.ps1" = "W2 full workflow header is unchanged except the approved development-gate timeout increase from 35 to 90 minutes"
+        }
+    }
+    [pscustomobject]@{
+        Name      = "LR15-PR8-RESUME-01"
+        Base      = "857d62b8fbd7ad6343cf0fff568aea70ff5d1c20"
+        Tip       = "844a4293aeabca5c8ec48ad4ea06c8dc3768d2d9"
+        Artifacts = @(
+            "tests/composition-uninstall-isolation.ps1",
+            "tests/validate-router-composition-isolation-regression.ps1",
+            "tests/validate-router-composition-uninstall.ps1")
+        Markers   = @{
+            "tests/composition-uninstall-isolation.ps1" = "function Test-CuUserUnchanged"
+            "tests/validate-router-composition-isolation-regression.ps1" = "CU_ISOLATION_REGRESSION"
+            "tests/validate-router-composition-uninstall.ps1" = "function Assert-CuEnvironment"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }

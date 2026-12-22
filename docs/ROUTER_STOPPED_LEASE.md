@@ -3,9 +3,12 @@
 **Installation-level stopped lease.** This slice implements the PR8 contract
 `IRouterLifecycleGuard.AcquireStopped(installRoot, installationId)` /
 `IStoppedRouterLease.AssertStopped()` / `Dispose()` for one **complete, verified
-composition installation**. It does not open composition uninstall, does not
-stop or kill any process, and does not implement upgrade, rollback or
-partial-uninstall recovery.
+composition installation**. It does not authorize composition uninstall by
+itself, does not stop or kill any process, and does not implement upgrade,
+rollback or partial-uninstall recovery. Composition uninstall is the separate
+[uninstall transaction](ROUTER_UNINSTALL_TRANSACTION.md), which the same trusted
+guard opens through `BeginUninstall`; it is not a lease and the lease contract
+below is unchanged by it.
 
 Files: `installer/scripts/router-stopped-lease.cs` (native lease, compiled into
 the same assembly as `router-uninstall-safety.cs`) and
@@ -109,12 +112,16 @@ Four things are deliberately kept apart:
    resource check only: it is not stop evidence, is not part of
    `IStoppedRouterLease` and authorizes nothing. A second consumption and every
    PR8 deletion are refused.
-4. **Future complete uninstall transaction** — not implemented (see deferred
-   work below). There is no multi-file consumption, no progress receipt and no
-   recovery.
+4. **Complete uninstall transaction** — the separate
+   `WindowsUninstallTransaction` ([contract](ROUTER_UNINSTALL_TRANSACTION.md)).
+   It does not implement `IStoppedRouterLease`, is never stop evidence and does
+   not use `DeleteOwned`, `SnapshotOwned` or `VerifyRemainingResourcesHeld`; it
+   holds its own handles and authorizes each deletion through
+   `WindowsOwnedFile.DeleteOpenAuthorized` with its own per-entry check.
 
-`router-safe-uninstall.ps1` (the PR8 orchestration) is unchanged and is not
-wired to the lease; composition uninstall still fails closed.
+`router-safe-uninstall.ps1` (the PR8 orchestration) never deletes through the
+lease: composition uninstall goes through the transaction and fails closed
+without a trusted digest store.
 
 ## Loading
 
@@ -129,14 +136,12 @@ The lease must be compiled together with the PR8 helper. Import
   partially uninstalled installation is refused (BIND1 refuses it first). No
   progress-receipt recovery interface is added and the PR8 recovery contract is
   unchanged.
-- **Deferred to the PR8 composition-uninstall integration task (must be solved
-  before uninstall is opened):** PR8 trusted progress receipt and lease
-  recovery; exclusion continuity across a whole partial deletion; reappearance of
-  deleted files; re-creation of every entry and dependency; coordination of
-  normal install, upgrade and restore with an uninstall lease; routing every PR8
-  Snapshot, read, progress and delete call through the lease's handles.
-  Detecting a reappeared deleted path alone does not prove that a whole
-  uninstall has no restart race.
+- **Solved outside the lease by the uninstall transaction:** trusted progress
+  receipt and partial-uninstall recovery; exclusion continuity across a whole
+  deletion (start anchor held until it is the last deletion); reappearance and
+  re-creation detection; install/uninstall/recovery concurrency. Upgrade and
+  restore remain unimplemented. The lease itself still supports only a complete
+  installation.
 - The lease covers the Host files of the ledger only. Non-Host owned files and
   user files in the install root are neither leased nor changed.
 - Ancestors above the install root are pinned attribute-only with full sharing,
@@ -151,5 +156,6 @@ The lease must be compiled together with the PR8 helper. Import
 Validation: `tests/validate-router-stopped-lease.ps1` (Windows x64; one real PR9
 publish, real PR7 installations, real Hosts started through PR10B or directly
 and stopped only through the PR10B graceful Stop; nothing is killed and no ACL
-is changed). It prints `STOPPED_LEASE_SUMMARY`, `STOPPED_LEASE_CLAIMS` and
-`STOPPED_LEASE_DEFERRED` and ends with "Router stopped lease validation PASSED".
+is changed). It prints `STOPPED_LEASE_SUMMARY`, `STOPPED_LEASE_CLAIMS`,
+`STOPPED_LEASE_ANCESTORS` (ancestor Win32 results, directory identity, held final path,
+lease re-verification and the Host restart after release) and `STOPPED_LEASE_DEFERRED` and ends with "Router stopped lease validation PASSED".
