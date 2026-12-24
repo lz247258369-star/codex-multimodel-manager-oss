@@ -1588,6 +1588,28 @@ $script:RegisteredSlices = @(
             "tests/validate-router-upgrade-preflight.ps1" = "UPGRADE_PREFLIGHT_SUMMARY"
         }
     }
+    [pscustomobject]@{
+        Name      = "LR15-UPGRADE-PREFLIGHT-01-R2"
+        Base      = "bd7f0965ca830f631465c1c8c650cda7d4ab7085"
+        Tip       = "6a838552719418cfe959cd519033be5970c64cc4"
+        Artifacts = @(
+            "docs/ROUTER_UPGRADE_PREFLIGHT.md",
+            "installer/scripts/router-upgrade-preflight.psm1",
+            "tests/upgrade-preflight/required-cases.tsv",
+            "tests/upgrade-preflight/UpgradePreflightGate.psm1",
+            "tests/validate-repo.ps1",
+            "tests/validate-router-upgrade-preflight-gate.ps1",
+            "tests/validate-router-upgrade-preflight.ps1")
+        Markers   = @{
+            "docs/ROUTER_UPGRADE_PREFLIGHT.md" = "R2 assertion completeness"
+            "installer/scripts/router-upgrade-preflight.psm1" = "Use filesystem equality"
+            "tests/upgrade-preflight/required-cases.tsv" = "D-length GUID using legacy hexadecimal prefix"
+            "tests/upgrade-preflight/UpgradePreflightGate.psm1" = "function Assert-UpgradePreflightTranscript"
+            "tests/validate-repo.ps1" = "R2 requires a complete"
+            "tests/validate-router-upgrade-preflight-gate.ps1" = "R2 synthetic gate regression"
+            "tests/validate-router-upgrade-preflight.ps1" = "function Confirm-Observation"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
