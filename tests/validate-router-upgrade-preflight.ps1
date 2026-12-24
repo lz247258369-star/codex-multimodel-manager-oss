@@ -11,12 +11,23 @@ Import-Module (Join-Path $scripts 'router-install-ownership.psm1')
 Import-Module (Join-Path $scripts 'router-host-release.psm1')
 Import-Module (Join-Path $scripts 'router-release-composition.psm1')
 $pwsh = (Get-Process -Id $PID).Path
-$passes = 0
+Import-Module (Join-Path $PSScriptRoot 'upgrade-preflight/UpgradePreflightGate.psm1')
+$records = [Collections.Generic.List[string]]::new()
 $timer = [Diagnostics.Stopwatch]::StartNew()
-function Confirm-Check([bool]$Condition, [string]$Name) {
-    if (-not $Condition) { throw "FAIL $Name" }
-    $script:passes++
-    Write-Host "PASS  $Name"
+function Confirm-Check([string]$Id, [bool]$Condition, [string]$Actual = 'check', [string]$Reason = '-', [int]$Line = 0) {
+    if (!$Line) { $Line = $MyInvocation.ScriptLineNumber }
+    if (!$Condition) { throw "FAIL $Id at line $Line" }
+    $row = "PASS  $Id`t$Actual`t$Reason`t$Line"
+    $script:records.Add($row)
+    Write-Host $row
+}
+function Invoke-WithHome([AllowNull()]$Value, [scriptblock]$Body) {
+    $prior = $env:CODEX_HOME
+    try {
+        if ($null -eq $Value) { Remove-Item Env:CODEX_HOME -ErrorAction SilentlyContinue }
+        else { $env:CODEX_HOME = $Value }
+        & $Body
+    } finally { $env:CODEX_HOME = $prior }
 }
 function New-FixtureDirectory([string]$Name) {
     return (New-Item -ItemType Directory -Path (Join-Path $temp $Name)).FullName
@@ -51,19 +62,30 @@ function Get-Inventory {
     }
 }
 
-function Confirm-Result([string]$Label, [string]$Reason, [hashtable]$Changes = @{}) {
-    $q = $request.Clone()
-    foreach ($k in $Changes.Keys) { $q[$k] = $Changes[$k] }
-    # Only the private core receives a synthetic default. The public API cannot override it.
-    $value = & $module { param($argsTable,$profileDir) Get-PreflightObservation $argsTable $profileDir } $q $defaultDir
+function Confirm-Observation($Id, $value, $Reason, $Line) {
     $json = $value | ConvertTo-Json -Compress
-    $ok = $value.reason -ceq $Reason -and $value.passed -eq ($Reason -ceq 'eligible') -and
-        $value.revalidation_required -and -not $value.stop_proof -and -not $value.lease_granted -and
+    $ok = [string]::Equals($value.reason, $Reason, [StringComparison]::Ordinal) -and $value.passed -eq ($Reason -ceq 'eligible') -and
+        $value.passed -is [bool] -and $value.revalidation_required -eq $true -and -not $value.stop_proof -and -not $value.lease_granted -and
         -not ($value.install_permitted -or $value.uninstall_permitted -or $value.upgrade_permitted -or
               $value.rollback_permitted -or $value.execution_permitted) -and
         $json -notmatch '([a-z]:|[\\/]|[a-f0-9]{40}|sentinel)'
-    Confirm-Check $ok "$Label expected=$Reason observed=$($value.reason)"
+    $actual = if ($value.passed) { 'allow' } else { 'deny' }
+    foreach ($key in 'stop_proof','lease_granted','install_permitted','uninstall_permitted','upgrade_permitted','rollback_permitted','execution_permitted') {
+        $ok = $ok -and $value.$key -is [bool] -and !$value.$key
+    }
+    Confirm-Check $Id $ok $actual $value.reason $Line
+}
+function Confirm-Result([string]$Id, [string]$Reason, [hashtable]$Changes = @{}, [int]$Line = 0) {
+    if (!$Line) { $Line = $MyInvocation.ScriptLineNumber }
+    $q = $request.Clone()
+    foreach ($k in $Changes.Keys) { $q[$k] = $Changes[$k] }
+    # Only the private observer receives a synthetic default home.
+    $value = & $module { param($argsTable,$profileDir) Get-PreflightObservation $argsTable $profileDir } $q $defaultDir
+    Confirm-Observation $Id $value $Reason $Line
     return $value
+}
+function Confirm-Public([string]$Id, [string]$Reason, [hashtable]$Arguments) {
+    Confirm-Observation $Id (Get-RouterUpgradePreflight @Arguments) $Reason $MyInvocation.ScriptLineNumber
 }
 
 $base = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath())
@@ -100,45 +122,55 @@ try {
         CodexHome = $custom; TrustedDigestStore = $store
     }
     $watched = @($install,$old.composition_root,$new.composition_root,$custom,$defaultDir,$store,$targetParent)
+    $upgradeRequest = $request.Clone()
     $baseline = @(Get-Inventory)
-    $first = Confirm-Result 'numeric upgrade' eligible
-    Confirm-Check ($first.current_version -ceq '1.9.0' -and $first.candidate_version -ceq '1.10.0' -and
-        $first.current_identity_verified -and $first.candidate_identity_verified -and $first.isolation_verified) 'verified identities and isolation'
+    $first = Confirm-Result 'upgrade' eligible
+    Confirm-Check 'identities' ($first.current_version -ceq '1.9.0' -and $first.candidate_version -ceq '1.10.0' -and
+        $first.current_identity_verified -and $first.candidate_identity_verified -and $first.isolation_verified)
     $again = Confirm-Result 'repeat' eligible
-    Confirm-Check (($first | ConvertTo-Json) -ceq ($again | ConvertTo-Json)) 'stable output'
-    $null = Confirm-Result 'wrong rollback direction' wrong_direction @{ Mode = 'Rollback' }
-    $null = Confirm-Result 'wrong installed digest' current_identity_unverified @{ ExpectedCompositionSha256 = ('0' * 64) }
-    $null = Confirm-Result 'wrong installation id' current_identity_unverified @{ ExpectedInstallationId = [guid]::NewGuid().ToString('D') }
-    $null = Confirm-Result 'wrong candidate digest' candidate_integrity_unverified @{ ExpectedCandidateSha256 = ('0' * 64) }
-    $null = Confirm-Result 'wrong expected commit' candidate_identity_mismatch @{ ExpectedCandidateSourceCommit = ('0' * 40) }
-    $null = Confirm-Result 'external digest missing' external_identity_required @{ ExpectedCandidateSha256 = '' }
-    $null = Confirm-Result 'wrong source package for this installation' current_identity_unverified @{
+    Confirm-Check 'stable' (($first | ConvertTo-Json) -ceq ($again | ConvertTo-Json))
+    $null = Confirm-Result 'rollback-up' wrong_direction @{ Mode = 'Rollback' }
+    $null = Confirm-Result 'current-digest' current_identity_unverified @{ ExpectedCompositionSha256 = ('0' * 64) }
+    $null = Confirm-Result 'current-id' current_identity_unverified @{ ExpectedInstallationId = [guid]::NewGuid().ToString('D') }
+    $null = Confirm-Result 'candidate-digest' candidate_integrity_unverified @{ ExpectedCandidateSha256 = ('0' * 64) }
+    $null = Confirm-Result 'candidate-commit' candidate_identity_mismatch @{ ExpectedCandidateSourceCommit = ('0' * 40) }
+    $null = Confirm-Result 'pin-missing' external_identity_required @{ ExpectedCandidateSha256 = '' }
+    $null = Confirm-Result 'original-swapped' current_identity_unverified @{
         CompositionRoot = $new.composition_root; ExpectedCompositionSha256 = $new.composition_sha256
         CandidateRoot = $old.composition_root; ExpectedCandidateSha256 = $old.composition_sha256
     }
-    $null = Confirm-Result 'missing store' digest_store_unavailable @{ TrustedDigestStore = (Join-Path $temp 'missing') }
-    foreach ($bad in '01.1.0','1.1','1.0.0-beta','1.65535.0','999999999999999999999999.0.0') {
-        $null = Confirm-Result 'invalid version' invalid_version @{ ExpectedCandidateVersion = $bad }
-    }
-    foreach ($path in $install,$old.composition_root,$new.composition_root,$store,$runtime,$defaultDir,$custom) {
-        $null = Confirm-Result 'overlap' isolation_unverified @{ TargetRoot = (Join-Path $path 'next') }
-    }
-    $null = Confirm-Result 'overlapping explicit home' isolation_unverified @{ CodexHome = $install }
+    $null = Confirm-Result 'store-absent' digest_store_unavailable @{ TrustedDigestStore = (Join-Path $temp 'missing') }
+    $null = Confirm-Result 'version-zero' invalid_version @{ ExpectedCandidateVersion = '01.1.0' }
+    $null = Confirm-Result 'version-short' invalid_version @{ ExpectedCandidateVersion = '1.1' }
+    $null = Confirm-Result 'version-suffix' invalid_version @{ ExpectedCandidateVersion = '1.0.0-beta' }
+    $null = Confirm-Result 'version-limit' invalid_version @{ ExpectedCandidateVersion = '1.65535.0' }
+    $null = Confirm-Result 'version-overflow' invalid_version @{ ExpectedCandidateVersion = '999999999999999999999999.0.0' }
+    $null = Confirm-Result 'overlap-install' isolation_unverified @{ TargetRoot = (Join-Path $install 'next') }
+    $null = Confirm-Result 'overlap-original' isolation_unverified @{ TargetRoot = (Join-Path $old.composition_root 'next') }
+    $null = Confirm-Result 'overlap-candidate' isolation_unverified @{ TargetRoot = (Join-Path $new.composition_root 'next') }
+    $null = Confirm-Result 'overlap-store' isolation_unverified @{ TargetRoot = (Join-Path $store 'next') }
+    $null = Confirm-Result 'overlap-runtime' isolation_unverified @{ TargetRoot = (Join-Path $runtime 'next') }
+    $null = Confirm-Result 'overlap-default' isolation_unverified @{ TargetRoot = (Join-Path $defaultDir 'next') }
+    $null = Confirm-Result 'overlap-custom' isolation_unverified @{ TargetRoot = (Join-Path $custom 'next') }
+    $null = Confirm-Result 'explicit-install' isolation_unverified @{ CodexHome = $install }
     try {
         $env:CODEX_HOME = $store
-        $null = Confirm-Result 'inherited home overlaps store' isolation_unverified
+        $null = Confirm-Result 'inherited-store' isolation_unverified
     } finally { $env:CODEX_HOME = $custom }
-    $null = Confirm-Result 'explicit empty home' isolation_unverified @{ CodexHome = '' }
-    $null = Confirm-Result 'existing target' target_exists @{ TargetRoot = $targetParent }
-    $null = Confirm-Result 'missing parent' target_parent_missing @{ TargetRoot = (Join-Path $temp 'absent\child') }
-    foreach ($bad in 'relative',"$target.",($target + ':stream'),"$targetParent\..\other","$targetParent\CON.txt","$targetParent\OTHER~1") {
-        $null = Confirm-Result 'illegal or alias spelling' isolation_unverified @{ TargetRoot = $bad }
-    }
-    Confirm-Check (-not (Compare-Object $baseline @(Get-Inventory))) 'all trees, ledgers, timestamps and synthetic configuration unchanged'
+    $null = Confirm-Result 'explicit-empty' isolation_unverified @{ CodexHome = '' }
+    $null = Confirm-Result 'target-exists' target_exists @{ TargetRoot = $targetParent }
+    $null = Confirm-Result 'target-parent' target_parent_missing @{ TargetRoot = (Join-Path $temp 'absent\child') }
+    $null = Confirm-Result 'path-relative' isolation_unverified @{ TargetRoot = 'relative' }
+    $null = Confirm-Result 'path-dot' isolation_unverified @{ TargetRoot = "$target." }
+    $null = Confirm-Result 'path-stream' isolation_unverified @{ TargetRoot = ($target + ':stream') }
+    $null = Confirm-Result 'path-traversal' isolation_unverified @{ TargetRoot = "$targetParent\..\other" }
+    $null = Confirm-Result 'path-device' isolation_unverified @{ TargetRoot = "$targetParent\CON.txt" }
+    $null = Confirm-Result 'path-short' isolation_unverified @{ TargetRoot = "$targetParent\OTHER~1" }
+    Confirm-Check 'inventory' (-not (Compare-Object $baseline @(Get-Inventory)))
 
     $junction = Join-Path $temp 'alias'
     $null = New-Item -ItemType Junction -Path $junction -Target $custom
-    try { $null = Confirm-Result 'junction parent' isolation_unverified @{ TargetRoot = (Join-Path $junction 'empty') } }
+    try { $null = Confirm-Result 'junction' isolation_unverified @{ TargetRoot = (Join-Path $junction 'empty') } }
     finally { [IO.Directory]::Delete($junction) }
 
     $record = Join-Path $store "router-uninstall-$($receipt.installation_id).digest.json"
@@ -146,15 +178,36 @@ try {
     $owner = Join-Path $runtime 'router.pid.json'
     $endpoint = Join-Path $runtime 'router.control.json'
     $state = Join-Path $runtime 'router.state.json'
-    foreach ($path in $record,"$record.orphan.tmp",$progress,$owner,$endpoint,$state) {
-        $expected = if ($path -eq $progress) { 'uninstall_progress_present' }
-            elseif ($path.StartsWith($store)) { 'uninstall_digest_present' } else { 'runtime_record_present' }
-        [IO.File]::WriteAllText($path, '{"synthetic":true}')
+    function Invoke-WithRecord($Path, [scriptblock]$Checks) {
+        [IO.File]::WriteAllText($Path, '{"synthetic":true}')
         try {
             $before = @(Get-Inventory)
-            $null = Confirm-Result 'retained transaction or runtime evidence' $expected
-            Confirm-Check (-not (Compare-Object $before @(Get-Inventory))) 'refusal did not consume any record'
-        } finally { [IO.File]::Delete($path) }
+            & $Checks
+        } finally { [IO.File]::Delete($Path) }
+    }
+    Invoke-WithRecord $record {
+        $null = Confirm-Result 'record-digest' uninstall_digest_present
+        Confirm-Check 'keep-digest' (-not (Compare-Object $before @(Get-Inventory)))
+    }
+    Invoke-WithRecord "$record.orphan.tmp" {
+        $null = Confirm-Result 'record-orphan' uninstall_digest_present
+        Confirm-Check 'keep-orphan' (-not (Compare-Object $before @(Get-Inventory)))
+    }
+    Invoke-WithRecord $progress {
+        $null = Confirm-Result 'record-progress' uninstall_progress_present
+        Confirm-Check 'keep-progress' (-not (Compare-Object $before @(Get-Inventory)))
+    }
+    Invoke-WithRecord $owner {
+        $null = Confirm-Result 'record-owner' runtime_record_present
+        Confirm-Check 'keep-owner' (-not (Compare-Object $before @(Get-Inventory)))
+    }
+    Invoke-WithRecord $endpoint {
+        $null = Confirm-Result 'record-control' runtime_record_present
+        Confirm-Check 'keep-control' (-not (Compare-Object $before @(Get-Inventory)))
+    }
+    Invoke-WithRecord $state {
+        $null = Confirm-Result 'record-state' runtime_record_present
+        Confirm-Check 'keep-state' (-not (Compare-Object $before @(Get-Inventory)))
     }
     $probe = [CodexManager.Installation.RouterRuntimeBindingProbe]::new()
     try { $gateName = [CodexManager.Installation.RouterRuntimeBindingProbe]::StartupGateName($probe.PinDirectory($runtime)) }
@@ -163,7 +216,7 @@ try {
     $gate = [Threading.Mutex]::new($true, $gateName, [ref]$created)
     try {
         if (-not $created) { throw 'Fixture gate collision' }
-        $null = Confirm-Result 'owned runtime gate without PID file' runtime_gate_held
+        $null = Confirm-Result 'owned-gate' runtime_gate_held
     } finally {
         if ($created) { $gate.ReleaseMutex() }
         $gate.Dispose()
@@ -172,41 +225,44 @@ try {
     $entry = Join-Path $install 'router-host\Router.Host.exe'
     $alias = Join-Path $temp 'linked-entry'
     $null = New-Item -ItemType HardLink -Path $alias -Target $entry
-    try { $null = Confirm-Result 'hard-linked installed Host' current_identity_unverified }
+    try { $null = Confirm-Result 'hardlink' current_identity_unverified }
     finally { [IO.File]::Delete($alias) }
     $held = [IO.File]::Open($entry, 'Open', 'Read', 'None')
     try {
-        $null = Confirm-Result 'unavailable file fails closed' current_identity_unverified
+        $null = Confirm-Result 'locked' current_identity_unverified
     } finally { $held.Dispose() }
     $bytes = [IO.File]::ReadAllBytes($entry)
     try {
         [IO.File]::Delete($entry)
-        $null = Confirm-Result 'missing installed Host' current_identity_unverified
+        $null = Confirm-Result 'host-missing' current_identity_unverified
         [IO.File]::WriteAllText($entry, 'tamper')
-        $null = Confirm-Result 'damaged installed Host' current_identity_unverified
+        $null = Confirm-Result 'host-tamper' current_identity_unverified
     } finally { [IO.File]::WriteAllBytes($entry, $bytes) }
 
     $ledger = Join-Path $new.composition_root 'release-composition.json'
     $original = [IO.File]::ReadAllText($ledger)
-    foreach ($field in 'target_runtime','product','source_commit') {
+    function Confirm-AlteredLedger($Id, $field) {
         $bad = $original | ConvertFrom-Json
         $bad.$field = if ($field -eq 'source_commit') { '0' * 40 } else { 'unsupported' }
         try {
             [IO.File]::WriteAllText($ledger, ($bad | ConvertTo-Json -Depth 10 -Compress))
             # Deliberately pin these invalid bytes so the inner verifier must reject them.
-            $null = Confirm-Result "inconsistent $field" candidate_integrity_unverified @{ ExpectedCandidateSha256 = Get-Digest $ledger }
+            $null = Confirm-Result $Id candidate_integrity_unverified @{ ExpectedCandidateSha256 = Get-Digest $ledger } $MyInvocation.ScriptLineNumber
         } finally { [IO.File]::WriteAllText($ledger, $original) }
     }
+    Confirm-AlteredLedger 'platform' 'target_runtime'
+    Confirm-AlteredLedger 'product' 'product'
+    Confirm-AlteredLedger 'source' 'source_commit'
     $dll = Join-Path $new.composition_root 'router-host\Router.Host.dll'
     $bytes = [IO.File]::ReadAllBytes($dll)
     try {
         [IO.File]::WriteAllText($dll, 'tamper')
-        $null = Confirm-Result 'damaged candidate' candidate_integrity_unverified
+        $null = Confirm-Result 'candidate-tamper' candidate_integrity_unverified
     } finally { [IO.File]::WriteAllBytes($dll, $bytes) }
 
     $same = Join-Path $temp 'same'
     Copy-Item -LiteralPath $old.composition_root -Destination $same -Recurse
-    $null = Confirm-Result 'same version' same_version @{
+    $null = Confirm-Result 'equal' same_version @{
         CandidateRoot = $same; ExpectedCandidateSha256 = $old.composition_sha256; ExpectedCandidateVersion = '1.9.0'
     }
     $secondRoot = Join-Path $temp 'installed-new'
@@ -220,17 +276,94 @@ try {
     $request.ExpectedCandidateVersion = '1.9.0'
     $watched += $secondRoot
     $baseline = @(Get-Inventory)
-    $null = Confirm-Result 'downgrade as upgrade' wrong_direction
+    $null = Confirm-Result 'upgrade-down' wrong_direction
     $request.Mode = 'Rollback'
-    $null = Confirm-Result 'wrong rollback identity' candidate_identity_mismatch @{ ExpectedCandidateVersion = '1.8.0' }
-    $null = Confirm-Result 'lower version is not approval' rollback_approval_unavailable
-    Confirm-Check (-not (Compare-Object $baseline @(Get-Inventory))) 'rollback preflight left all bytes and timestamps unchanged'
-    Confirm-Check ($env:CODEX_HOME -ceq $custom -and -not (Test-Path -LiteralPath $target)) 'environment preserved, target absent'
-    Confirm-Check ((Get-RouterUpgradePreflight -Mode 'Invalid').reason -ceq 'invalid_mode') 'public API refuses invalid mode'
+    $null = Confirm-Result 'rollback-version' candidate_identity_mismatch @{ ExpectedCandidateVersion = '1.8.0' }
+    $null = Confirm-Result 'rollback-no-proof' rollback_approval_unavailable
+    Confirm-Check 'rollback-unchanged' (-not (Compare-Object $baseline @(Get-Inventory)))
+    Confirm-Check 'target-absent' ($env:CODEX_HOME -ceq $custom -and -not (Test-Path -LiteralPath $target))
+    Confirm-Public 'public-mode' invalid_mode @{ Mode = 'Invalid' }
     $request.CodexHome = $secondRoot
-    Confirm-Check ((Get-RouterUpgradePreflight @request).reason -ceq 'isolation_unverified') 'public API refuses unsafe home'
+    Confirm-Public 'public-home' isolation_unverified $request
+
+    $request = $upgradeRequest
+    $shy = [char]0xAD
+    $null = Confirm-Result 'mode-empty' invalid_mode @{ Mode = '' }
+    $null = Confirm-Result 'mode-case' invalid_mode @{ Mode = 'upgrade' }
+    $null = Confirm-Result 'mode-mixed' invalid_mode @{ Mode = 'RollBack' }
+    $null = Confirm-Result 'mode-space' invalid_mode @{ Mode = 'Upgrade ' }
+    $null = Confirm-Result 'mode-soft-up' invalid_mode @{ Mode = "Up${shy}grade" }
+    $null = Confirm-Result 'mode-soft-back' invalid_mode @{ Mode = "Roll${shy}back" }
+
+    $guid = $request.ExpectedInstallationId.ToString()
+    $null = Confirm-Result 'id-blank' external_identity_required @{ ExpectedInstallationId = '' }
+    $null = Confirm-Result 'id-zero' external_identity_required @{ ExpectedInstallationId = [guid]::Empty.ToString('D') }
+    $null = Confirm-Result 'id-braces' external_identity_required @{ ExpectedInstallationId = "{$guid}" }
+    $null = Confirm-Result 'id-compact' external_identity_required @{ ExpectedInstallationId = $guid.Replace('-','') }
+    $null = Confirm-Result 'id-padded' external_identity_required @{ ExpectedInstallationId = " $guid " }
+    $null = Confirm-Result 'id-nonhex' external_identity_required @{ ExpectedInstallationId = 'z' + $guid.Substring(1) }
+
+    $null = Confirm-Result 'id-hex-prefix' external_identity_required @{ ExpectedInstallationId = '0x345678-1234-1234-1234-123456789abc' }
+    $null = Confirm-Result 'id-leading-plus' external_identity_required @{ ExpectedInstallationId = '+2345678-1234-1234-1234-123456789abc' }
+    Invoke-WithHome $defaultDir {
+        $null = Confirm-Result 'homes-same' eligible @{ CodexHome = $defaultDir.ToUpperInvariant(); ExpectedInstallationId = $guid.ToUpperInvariant() }
+    }
+    Invoke-WithHome $install {
+        $null = Confirm-Result 'homes-distinct' isolation_unverified @{ CodexHome = (Join-Path $temp "instal${shy}led") }
+    }
+    $null = Confirm-Result 'home-parent' isolation_unverified @{ CodexHome = (Join-Path $defaultDir 'extra') }
+    $request.Remove('CodexHome')
+    try {
+        Invoke-WithHome $new.composition_root {
+            $null = Confirm-Result 'home-inherited-only' isolation_unverified
+        }
+        Invoke-WithHome $null {
+            $null = Confirm-Result 'home-absent' eligible
+        }
+        Invoke-WithHome 'relative' {
+            $null = Confirm-Result 'home-relative' isolation_unverified
+        }
+    } finally { $request.CodexHome = $custom }
+    $null = New-Item -ItemType Junction -Path $junction -Target $custom
+    try {
+        $null = Confirm-Result 'ancestor-junction' isolation_unverified @{ TargetRoot = (Join-Path $junction 'missing\next') }
+        $null = Confirm-Result 'ancestor-plain' target_parent_missing @{ TargetRoot = (Join-Path $targetParent 'missing\deeper\next') }
+        Invoke-WithHome (Join-Path $junction 'missing') {
+            $null = Confirm-Result 'home-junction' isolation_unverified
+        }
+    } finally { [IO.Directory]::Delete($junction) }
+    $occupied = Join-Path $temp 'occupied'
+    [IO.File]::WriteAllText($occupied, 'sentinel')
+    $null = Confirm-Result 'target-file' isolation_unverified @{ TargetRoot = $occupied }
+    $unowned = [Threading.Mutex]::new($false, $gateName, [ref]$created)
+    try {
+        if (!$created) { throw 'Fixture gate collision' }
+        $null = Confirm-Result 'gate-unowned' runtime_gate_unowned
+    } finally { $unowned.Dispose() }
+
+    # Cause a real file-open exception. Verify the stable response and release of directory pins.
+    $held = [IO.File]::Open($entry, 'Open', 'Read', 'None')
+    try {
+        $observations = @(1..2 | ForEach-Object {
+            & $module { param($argsTable,$profileDir) Get-PreflightObservation $argsTable $profileDir } $request $defaultDir
+        })
+        $json = $observations[0] | ConvertTo-Json -Compress
+        Confirm-Check 'error-redaction' ($observations.Count -eq 2 -and !$observations[0].passed -and
+            $observations[0].reason -ceq 'current_identity_unverified' -and
+            $json -ceq ($observations[1] | ConvertTo-Json -Compress) -and
+            $json -notmatch '([a-z]:|[\\/]|[a-f0-9]{40}|sentinel|exception|Router.Host)' -and !$json.Contains($guid))
+    } finally { $held.Dispose() }
+    $moved = Join-Path $temp 'renamed-store'
+    if ((Resolve-Path -LiteralPath $store).ProviderPath -cne (Join-Path $temp 'trusted') -or
+        (Get-Item -LiteralPath $store).LinkType -or [IO.Path]::GetDirectoryName($moved) -cne $temp) { throw 'Fixture path drift' }
+    [IO.Directory]::Move($store, $moved)
+    try { Confirm-Check 'error-unpin' ([IO.Directory]::Exists($moved) -and ![IO.Directory]::Exists($store)) }
+    finally { [IO.Directory]::Move($moved, $store) }
+    $caught = $false
+    try { Invoke-WithHome $defaultDir { [IO.File]::OpenRead((Join-Path $temp 'absent-input')) } }
+    catch [IO.FileNotFoundException] { $caught = $true }
+    Confirm-Check 'environment-error' ($caught -and $env:CODEX_HOME -ceq $custom)
     $complete = $true
-    Write-Host "UPGRADE_PREFLIGHT_SUMMARY PASS=$passes FAIL=0 publishes=2 switches=0 seconds=$([int]$timer.Elapsed.TotalSeconds)"
 } finally {
     $env:CODEX_HOME = $savedHome
     if ($complete -and (Resolve-Path -LiteralPath $temp).ProviderPath -ceq $temp -and
@@ -239,3 +372,8 @@ try {
         Remove-Item -LiteralPath $temp -Recurse -Force
     }
 }
+
+Confirm-Check 'environment-normal' ([string]::Equals($env:CODEX_HOME, $savedHome, [StringComparison]::Ordinal))
+$summary = "UPGRADE_PREFLIGHT_SUMMARY PASS=$($records.Count) FAIL=0 publishes=2 switches=0 seconds=$([int]$timer.Elapsed.TotalSeconds)"
+$null = Assert-UpgradePreflightRecords (($records -join "`n") + "`n$summary`n")
+Write-Host $summary

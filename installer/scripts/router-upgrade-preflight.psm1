@@ -136,11 +136,14 @@ function Get-PreflightObservation($Request, [string]$DefaultHome) {
     }
     $probe = $null
     try {
-        if ($Request.Mode -cnotin 'Upgrade','Rollback') { throw 'mode' }
+        if (-not [string]::Equals($Request.Mode, 'Upgrade', [StringComparison]::Ordinal) -and
+            -not [string]::Equals($Request.Mode, 'Rollback', [StringComparison]::Ordinal)) { throw 'mode' }
         $result.mode = $Request.Mode
         $result.reason = 'external_identity_required'
         $id = [guid]::Empty
+        # TryParseExact('D') also accepts whitespace, signs and legacy hexadecimal prefixes.
         if (-not [guid]::TryParseExact($Request.ExpectedInstallationId, 'D', [ref]$id) -or $id -eq [guid]::Empty -or
+            !$id.ToString('D').Equals($Request.ExpectedInstallationId, [StringComparison]::OrdinalIgnoreCase) -or
             $Request.ExpectedCompositionSha256 -cnotmatch '\A[0-9a-f]{64}\z' -or
             $Request.ExpectedCandidateSha256 -cnotmatch '\A[0-9a-f]{64}\z' -or
             $Request.ExpectedCandidateSourceCommit -cnotmatch '\A[0-9a-f]{40}\z') { throw 'evidence' }
@@ -150,14 +153,17 @@ function Get-PreflightObservation($Request, [string]$DefaultHome) {
 
         $result.reason = 'isolation_unverified'
         $probe = [CodexManager.Installation.RouterRuntimeBindingProbe]::new()
+        # Use filesystem equality. Linguistic comparisons can collapse distinct NTFS paths.
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $null = $seen.Add($DefaultHome)
         $homes = @($DefaultHome)
         if ($Request.ContainsKey('CodexHome')) {
             Assert-ReleasePath $Request.CodexHome
-            if ($Request.CodexHome -notin $homes) { $homes += $Request.CodexHome }
+            if ($seen.Add($Request.CodexHome)) { $homes += $Request.CodexHome }
         }
         if ($null -ne $env:CODEX_HOME) {
             Assert-ReleasePath $env:CODEX_HOME
-            if ($env:CODEX_HOME -notin $homes) { $homes += $env:CODEX_HOME }
+            if ($seen.Add($env:CODEX_HOME)) { $homes += $env:CODEX_HOME }
         }
         $roots = @($Request.InstallRoot, $Request.TargetRoot, $Request.CompositionRoot,
                    $Request.CandidateRoot, $Request.TrustedDigestStore)

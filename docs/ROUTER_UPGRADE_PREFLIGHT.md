@@ -74,3 +74,31 @@ to the private observer and exercises tampering, locked files, path conflicts,
 transaction debris and a kernel gate. It compares bytes and timestamps across
 observations and never switches versions. The public command has no parameter
 for replacing the protected Windows default home.
+
+### R2 assertion completeness
+
+The mode is compared ordinally. Installation IDs must round-trip to the
+nonzero hyphenated D form (hex letter case may vary). Surrounding whitespace,
+signs and hexadecimal prefixes are invalid. Home paths use ordinal
+case-insensitive deduplication so that a linguistically ignorable character
+cannot hide a distinct protected path.
+
+The reviewed source of expectations is `tests/upgrade-preflight/required-cases.tsv`.
+Maintain it separately from execution output. Each row specifies a unique ID,
+scenario, expected observation, reason and literal call line in the validator.
+Review the corresponding row whenever a call moves. The 66 existing checks
+are joined by 29 mode, identity, isolation, conflict and recovery cases.
+An `allow` observation means eligibility only. A `deny` requires the precise
+refusal code. A `check` covers a local invariant with no refusal code.
+
+The repository gate checks the source bindings, child exit status and both
+streams. It requires one ordered tab-separated PASS row per case with the
+actual outcome, reason and source line, followed by one complete newline-ended
+summary with two fixture publishes and zero switches. Unexpected stderr,
+missing, malformed or surplus records fail the gate. This verifies execution
+completeness under a trusted copy of the test code. It cannot attest to an
+adversarial replacement of that code.
+
+Run `pwsh -NoProfile -NonInteractive -File tests/validate-router-upgrade-preflight-gate.ps1`
+for the separate synthetic transcript tests, including omission of each ID
+and subprocess checks. Run the Windows validator above for native evidence.
