@@ -107,7 +107,7 @@ try {
     }
     $runtime = [IO.Directory]::CreateDirectory((Join-Path $custom 'multimodel-manager\local-router\runtime')).FullName
     $clone = Join-Path $temp 'src'
-    & git clone --no-hardlinks --quiet $RepositoryRoot $clone
+    & git -c advice.detachedHead=false clone --no-hardlinks --quiet $RepositoryRoot $clone
     if ($LASTEXITCODE) { throw 'Temporary clone failed' }
     $commit = (& git -C $clone rev-parse HEAD).Trim()
     $old = New-VersionFixture '1.9.0'
