@@ -1610,6 +1610,16 @@ $script:RegisteredSlices = @(
             "tests/validate-router-upgrade-preflight.ps1" = "function Confirm-Observation"
         }
     }
+    [pscustomobject]@{
+        Name      = "LR15-UPGRADE-PREFLIGHT-01-R2-CI-FIX01"
+        Base      = "7b2f436901f1f7a06164455dd94efd234a95ffb4"
+        Tip       = "e07e7c742b0e3265202080fd9949ca32fb788b66"
+        Artifacts = @(
+            "tests/validate-router-upgrade-preflight.ps1")
+        Markers   = @{
+            "tests/validate-router-upgrade-preflight.ps1" = "advice.detachedHead=false"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
