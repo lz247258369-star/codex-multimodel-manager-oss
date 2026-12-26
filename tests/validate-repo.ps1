@@ -391,6 +391,20 @@ if (Test-Path -LiteralPath $identityValidator -PathType Leaf) {
 }
 else { Add-Fail "Missing required path: tests/validate-router-install-identity.ps1" }
 
+# LR15 R2 requires a complete, independently checked transcript from the native child.
+$upgradeGate = Join-Path $RepositoryRoot 'tests/upgrade-preflight/UpgradePreflightGate.psm1'
+try {
+    Import-Module $upgradeGate -ErrorAction Stop
+    $gateRegression = Join-Path $RepositoryRoot 'tests/validate-router-upgrade-preflight-gate.ps1'
+    $gateOutput = & (Get-Process -Id $PID).Path -NoLogo -NoProfile -NonInteractive -File $gateRegression -RepositoryRoot $RepositoryRoot 2>&1
+    if ($LASTEXITCODE -ne 0) { throw 'upgrade_gate_regression_failed' }
+    Write-Host ($gateOutput | Select-Object -Last 1)
+    $upgradeSummary = Invoke-UpgradePreflightValidation -RepositoryRoot $RepositoryRoot
+    Write-Host $upgradeSummary
+    Add-Pass "Router upgrade preflight validation passed"
+}
+catch { Add-Fail "Router upgrade preflight validation failed: $($_.Exception.Message)" }
+
 # LR15-BIND2 read-only runtime/process binding: one real Host publish, real
 # Hosts started and gracefully stopped through PR10B in isolated homes.
 $runtimeBindingValidator = Join-Path $RepositoryRoot "tests/validate-router-runtime-binding.ps1"
