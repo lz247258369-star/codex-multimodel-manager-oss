@@ -617,7 +617,7 @@ Uninstall integration and recovery are the separate transaction below.
 D5 and upgrade/rollback remain outstanding. See
 [Router stopped lease](ROUTER_STOPPED_LEASE.md).
 
-### LR-15 status — Composition uninstall transaction (in review)
+### LR-15 status — Composition uninstall transaction (in review) → merged in OSS PR #11
 
 PR8 uninstall of a composition is a separate `WindowsUninstallTransaction`
 opened by the trusted guard (`IRouterUninstallTransactionGuard.BeginUninstall`).
@@ -633,10 +633,19 @@ PR8 schema-v1 progress version is first recorded durably (read back) in a
 caller-owned trusted digest store outside the installation; the receipt never
 authenticates itself. After the anchor deletion the transaction is terminal:
 it only verifies, completes the receipt and reports; re-created files are
-preserved and reported, and no further start exclusion is claimed. Status:
-implemented, Draft PR, not in `main`; validated in isolated roots only (no real
-user uninstall). Upgrade/rollback, D5 and arbitrary power-loss recovery are not
-claimed. See [uninstall transaction](ROUTER_UNINSTALL_TRANSACTION.md).
+preserved and reported, and no further start exclusion is claimed. OSS PR #11
+landed at `53f3b9a` with main CI 50956105531 passing. Tests used isolated roots.
+Real user uninstalls and arbitrary power-loss recovery remain unverified.
+See [uninstall transaction](ROUTER_UNINSTALL_TRANSACTION.md).
+
+### LR-15 status — Read-only upgrade and rollback preflight
+
+LR15-UPGRADE-PREFLIGHT-01 checks an installed composition against a separately
+pinned candidate on the feature branch. It can report an eligible upgrade.
+Rollback stays blocked pending a trusted record of approved prior identities.
+The D5 checks apply only to these inputs. Global D5 coverage, R-8, actual
+switching, rollback drills and clean-machine validation remain open.
+See [preflight contract](ROUTER_UPGRADE_PREFLIGHT.md).
 
 ## Release gates
 

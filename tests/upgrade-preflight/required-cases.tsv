@@ -1,0 +1,96 @@
+id	scenario	expected	reason	line
+upgrade	1.9.0 to 1.10.0 compares numerically	allow	eligible	127
+identities	Both versions, identities and isolation verified	check	-	128
+repeat	Repeat observation of the same pair	allow	eligible	130
+stable	Repeated observation serializes identically	check	-	131
+rollback-up	Rollback towards a newer version	deny	wrong_direction	132
+current-digest	Wrong original digest	deny	current_identity_unverified	133
+current-id	Wrong nonempty installation ID	deny	current_identity_unverified	134
+candidate-digest	Wrong external candidate digest	deny	candidate_integrity_unverified	135
+candidate-commit	Wrong expected source commit	deny	candidate_identity_mismatch	136
+pin-missing	Missing candidate digest	deny	external_identity_required	137
+original-swapped	Installation paired with another original package	deny	current_identity_unverified	138
+store-absent	Absent external digest store	deny	digest_store_unavailable	142
+version-zero	Leading zero	deny	invalid_version	143
+version-short	Two components	deny	invalid_version	144
+version-suffix	Prerelease suffix	deny	invalid_version	145
+version-limit	Component exceeds 65534	deny	invalid_version	146
+version-overflow	Component exceeds integer capacity	deny	invalid_version	147
+overlap-install	Target under installation	deny	isolation_unverified	148
+overlap-original	Target under original	deny	isolation_unverified	149
+overlap-candidate	Target under candidate	deny	isolation_unverified	150
+overlap-store	Target under store	deny	isolation_unverified	151
+overlap-runtime	Target under runtime	deny	isolation_unverified	152
+overlap-default	Target under default home	deny	isolation_unverified	153
+overlap-custom	Target under custom home	deny	isolation_unverified	154
+explicit-install	Explicit home equals installation	deny	isolation_unverified	155
+inherited-store	Inherited home equals store	deny	isolation_unverified	158
+explicit-empty	Explicit home provided empty	deny	isolation_unverified	160
+target-exists	Existing target directory	deny	target_exists	161
+target-parent	Missing target parent	deny	target_parent_missing	162
+path-relative	Relative path	deny	isolation_unverified	163
+path-dot	Trailing dot	deny	isolation_unverified	164
+path-stream	Alternate data stream	deny	isolation_unverified	165
+path-traversal	Parent traversal	deny	isolation_unverified	166
+path-device	Reserved device name	deny	isolation_unverified	167
+path-short	Short path alias	deny	isolation_unverified	168
+inventory	Installed files, ledgers, homes and timestamps unchanged	check	-	169
+junction	Target under junction	deny	isolation_unverified	173
+record-digest	External PR8 digest exists	deny	uninstall_digest_present	189
+keep-digest	Digest preserved	check	-	190
+record-orphan	Orphan digest write	deny	uninstall_digest_present	193
+keep-orphan	Orphan preserved	check	-	194
+record-progress	Unfinished uninstall progress	deny	uninstall_progress_present	197
+keep-progress	Uninstall progress preserved	check	-	198
+record-owner	Runtime owner record	deny	runtime_record_present	201
+keep-owner	Owner record preserved	check	-	202
+record-control	Control record	deny	runtime_record_present	205
+keep-control	Control record preserved	check	-	206
+record-state	Lifecycle state	deny	runtime_record_present	209
+keep-state	Lifecycle state preserved	check	-	210
+owned-gate	Owned runtime mutex without owner file	deny	runtime_gate_held	219
+hardlink	Extra hard link to installed Host	deny	current_identity_unverified	228
+locked	Exclusive handle prevents installed file read	deny	current_identity_unverified	232
+host-missing	Missing installed executable	deny	current_identity_unverified	237
+host-tamper	Installed executable tampered	deny	current_identity_unverified	239
+platform	Repinned inconsistent target runtime	deny	candidate_integrity_unverified	253
+product	Repinned inconsistent product	deny	candidate_integrity_unverified	254
+source	Repinned inconsistent source commit	deny	candidate_integrity_unverified	255
+candidate-tamper	Modified candidate Host DLL	deny	candidate_integrity_unverified	260
+equal	Same version with verified independent root	deny	same_version	265
+upgrade-down	Upgrade towards older release	deny	wrong_direction	279
+rollback-version	Rollback identity disagrees with expected version	deny	candidate_identity_mismatch	281
+rollback-no-proof	Lower version without trusted approval	deny	rollback_approval_unavailable	282
+rollback-unchanged	Rollback observation preserves all bytes and times	check	-	283
+target-absent	Environment preserved and no destination created	check	-	284
+public-mode	Public entry rejects invalid mode	deny	invalid_mode	285
+public-home	Public entry rejects explicit home at installation	deny	isolation_unverified	287
+mode-empty	Empty mode	deny	invalid_mode	291
+mode-case	Lowercase upgrade	deny	invalid_mode	292
+mode-mixed	Mixed case rollback	deny	invalid_mode	293
+mode-space	Trailing whitespace in mode	deny	invalid_mode	294
+mode-soft-up	Soft hyphen inserted in Upgrade	deny	invalid_mode	295
+mode-soft-back	Soft hyphen inserted in Rollback	deny	invalid_mode	296
+id-blank	Empty installation ID	deny	external_identity_required	299
+id-zero	All-zero installation ID	deny	external_identity_required	300
+id-braces	Braced GUID	deny	external_identity_required	301
+id-compact	GUID without separators	deny	external_identity_required	302
+id-padded	D-format GUID with surrounding whitespace	deny	external_identity_required	303
+id-nonhex	D-length GUID with invalid digit	deny	external_identity_required	304
+id-hex-prefix	D-length GUID using legacy hexadecimal prefix	deny	external_identity_required	306
+id-leading-plus	D-length GUID with leading plus	deny	external_identity_required	307
+homes-same	Default explicit and inherited homes coincide, with case variation and uppercase GUID	allow	eligible	309
+homes-distinct	Inherited home differs from explicit by a soft hyphen and covers installation	deny	isolation_unverified	312
+home-parent	Explicit home nested below default home	deny	isolation_unverified	314
+home-inherited-only	Inherited home covers candidate without explicit override	deny	isolation_unverified	318
+home-absent	Both optional homes absent with protected synthetic default	allow	eligible	321
+home-relative	Relative inherited home	deny	isolation_unverified	324
+ancestor-junction	Missing target under a deeper missing path beyond junction	deny	isolation_unverified	329
+ancestor-plain	Multiple absent components below a real ancestor	deny	target_parent_missing	330
+home-junction	Inherited home reached through redirected ancestor	deny	isolation_unverified	332
+target-file	Target already occupied by regular file	deny	isolation_unverified	337
+gate-unowned	Startup gate exists without owner	deny	runtime_gate_unowned	341
+error-redaction	Sensitive input suppressed and refusal stable	check	-	351
+error-unpin	Directory rename succeeds after exceptional verification	check	-	360
+environment-error	Restore synthetic home after exceptional scope exit	check	-	365
+environment-normal	Restore caller environment after full suite	check	-	376

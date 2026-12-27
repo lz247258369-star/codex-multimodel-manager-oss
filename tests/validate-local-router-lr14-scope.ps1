@@ -1568,6 +1568,58 @@ $script:RegisteredSlices = @(
             "tests/validate-router-composition-uninstall.ps1" = "function Assert-CuEnvironment"
         }
     }
+    [pscustomobject]@{
+        Name      = "LR15-UPGRADE-PREFLIGHT-01"
+        Base      = "53f3b9a1868e60ed43130817a9cd3ac414e3ffbc"
+        Tip       = "5fd76b967d70bb14e4a4e8640d68ee440a498b82"
+        Artifacts = @(
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md",
+            "docs/PROJECT_STATUS.md",
+            "docs/ROUTER_UPGRADE_PREFLIGHT.md",
+            "installer/scripts/router-upgrade-preflight.psm1",
+            "tests/validate-repo.ps1",
+            "tests/validate-router-upgrade-preflight.ps1")
+        Markers   = @{
+            "docs/LOCAL_ROUTER_RUNTIME_ROADMAP.md" = "Read-only upgrade and rollback preflight"
+            "docs/PROJECT_STATUS.md" = "LR15-UPGRADE-PREFLIGHT-01 双版本只读预检"
+            "docs/ROUTER_UPGRADE_PREFLIGHT.md" = "Router upgrade and rollback preflight"
+            "installer/scripts/router-upgrade-preflight.psm1" = "function Get-RouterUpgradePreflight"
+            "tests/validate-repo.ps1" = "Router upgrade preflight validation passed"
+            "tests/validate-router-upgrade-preflight.ps1" = "UPGRADE_PREFLIGHT_SUMMARY"
+        }
+    }
+    [pscustomobject]@{
+        Name      = "LR15-UPGRADE-PREFLIGHT-01-R2"
+        Base      = "bd7f0965ca830f631465c1c8c650cda7d4ab7085"
+        Tip       = "6a838552719418cfe959cd519033be5970c64cc4"
+        Artifacts = @(
+            "docs/ROUTER_UPGRADE_PREFLIGHT.md",
+            "installer/scripts/router-upgrade-preflight.psm1",
+            "tests/upgrade-preflight/required-cases.tsv",
+            "tests/upgrade-preflight/UpgradePreflightGate.psm1",
+            "tests/validate-repo.ps1",
+            "tests/validate-router-upgrade-preflight-gate.ps1",
+            "tests/validate-router-upgrade-preflight.ps1")
+        Markers   = @{
+            "docs/ROUTER_UPGRADE_PREFLIGHT.md" = "R2 assertion completeness"
+            "installer/scripts/router-upgrade-preflight.psm1" = "Use filesystem equality"
+            "tests/upgrade-preflight/required-cases.tsv" = "D-length GUID using legacy hexadecimal prefix"
+            "tests/upgrade-preflight/UpgradePreflightGate.psm1" = "function Assert-UpgradePreflightTranscript"
+            "tests/validate-repo.ps1" = "R2 requires a complete"
+            "tests/validate-router-upgrade-preflight-gate.ps1" = "R2 synthetic gate regression"
+            "tests/validate-router-upgrade-preflight.ps1" = "function Confirm-Observation"
+        }
+    }
+    [pscustomobject]@{
+        Name      = "LR15-UPGRADE-PREFLIGHT-01-R2-CI-FIX01"
+        Base      = "7b2f436901f1f7a06164455dd94efd234a95ffb4"
+        Tip       = "e07e7c742b0e3265202080fd9949ca32fb788b66"
+        Artifacts = @(
+            "tests/validate-router-upgrade-preflight.ps1")
+        Markers   = @{
+            "tests/validate-router-upgrade-preflight.ps1" = "advice.detachedHead=false"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
