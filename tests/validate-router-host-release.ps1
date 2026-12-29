@@ -4,6 +4,10 @@ param([string]$RepositoryRoot=(Get-Location).Path)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $RepositoryRoot=(Resolve-Path -LiteralPath $RepositoryRoot).Path
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+Import-Module (Join-Path $RepositoryRoot 'tests/validator-gate/ValidatorGate.psm1')
+$primaryError = $null
+$cleanupErrors = [Collections.Generic.List[Management.Automation.ErrorRecord]]::new()
 Import-Module (Join-Path $RepositoryRoot 'installer/scripts/router-host-release.psm1')
 Import-Module (Join-Path $RepositoryRoot 'installer/scripts/router-install-ownership.psm1')
 $passes=0; $failures=[Collections.Generic.List[string]]::new()
@@ -13,7 +17,7 @@ function Assert-True([bool]$Condition,[string]$Message) {
 }
 function Assert-Refused([scriptblock]$Action,[string]$Message,[string]$Reason='') {
     try { & $Action | Out-Null; Assert-True $false $Message }
-    catch { Assert-True (-not $Reason -or $_.Exception.Message -match $Reason) "$Message ($($_.Exception.Message))" }
+    catch { Assert-True (-not $Reason -or $_.Exception.Message -match $Reason) $Message }
 }
 $temp=Join-Path ([IO.Path]::GetTempPath()) ('lr15-pr9-'+[guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path $temp
@@ -22,7 +26,7 @@ $timer=[Diagnostics.Stopwatch]::StartNew()
 try {
     $source=Join-Path $temp 'source'; $output=Join-Path $temp 'output'
     $null=New-Item -ItemType Directory -Path $output
-    & git clone --no-hardlinks --quiet $RepositoryRoot $source
+    & git -c advice.detachedHead=false clone --no-hardlinks --quiet $RepositoryRoot $source
     if ($LASTEXITCODE) { throw 'Temporary Git clone failed' }
     $commit=(& git -C $source rev-parse HEAD).Trim()
     $sourceLock=Join-Path $source 'local-router/src/Router.Host/packages.lock.json'
@@ -65,7 +69,7 @@ try {
         '// uncommitted source replacement' | Set-Content -LiteralPath $program
         Assert-Refused { New-RouterHostRelease -SourceRoot $source -SourceCommit $commit -OutputRoot $output -Version '3.8.2' } 'Tracked source edits cannot impersonate commit output' 'Dirty source'
     }
-    finally { [IO.File]::WriteAllBytes($program,$committedProgram) }
+    finally { try { [IO.File]::WriteAllBytes($program,$committedProgram) } catch { $cleanupErrors.Add($_) } }
     Assert-True ((Get-Content -LiteralPath (Join-Path $output 'sentinel.txt') -Raw).Trim() -eq 'unknown user file') 'Rejected builds preserve unknown output files'
 
     function New-ReleaseCase {
@@ -153,7 +157,7 @@ try {
     Assert-Refused { Install-RouterOwnedPackage -PackageRoot $release -InstallRoot (Join-Path $temp 'not-installable') -ExpectedPackageSha256 $receipt.package_sha256 } 'Host component cannot bypass PR6/PR7 installation contract' 'PR6 package verification failed'
     Assert-Refused { Uninstall-RouterOwnedPackage -PackageRoot $release -InstallRoot $release -ExpectedPackageSha256 $receipt.package_sha256 -ExpectedInstallationId ([guid]::NewGuid()) -Execute -Confirm:$false } 'Host component cannot bypass PR8 ownership/lifecycle contract' 'PR6 package verification failed'
     $hostPath=(Get-Process -Id $PID).Path
-    & $hostPath -NoProfile -File (Join-Path $RepositoryRoot 'installer/scripts/build-router-host-release.ps1') -Verify -VerifyTarget $release -ExpectedManifestSha256 $receipt.manifest_sha256 -ExpectedPackageSha256 $receipt.package_sha256 -Version '3.8.0' -SourceCommit $commit
+    & $hostPath -NoLogo -NoProfile -NonInteractive -OutputFormat Text -File (Join-Path $RepositoryRoot 'installer/scripts/build-router-host-release.ps1') -Verify -VerifyTarget $release -ExpectedManifestSha256 $receipt.manifest_sha256 -ExpectedPackageSha256 $receipt.package_sha256 -Version '3.8.0' -SourceCommit $commit
     Assert-True ($LASTEXITCODE -eq 0) 'Independent CLI verification mode passes'
 
     if ($IsWindows) {
@@ -162,7 +166,7 @@ try {
         $runHome=Join-Path $temp 'run-home'; $codexHome=Join-Path $runHome 'codex-home'
         $null=New-Item -ItemType Directory -Path $runHome,$codexHome
         $psi=[Diagnostics.ProcessStartInfo]::new((Join-Path $release 'Router.Host.exe'))
-        $psi.UseShellExecute=$false; $psi.RedirectStandardOutput=$true; $psi.RedirectStandardError=$true; $psi.WorkingDirectory=$runHome
+        $psi.UseShellExecute=$false; $psi.RedirectStandardInput=$true; $psi.RedirectStandardOutput=$true; $psi.RedirectStandardError=$true; $psi.WorkingDirectory=$runHome
         $psi.Environment.Clear()
         foreach ($name in @('CODEX_HOME','HOME','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP')) {
             $psi.Environment[$name]=if ($name -eq 'CODEX_HOME') { $codexHome } else { $runHome }
@@ -172,27 +176,48 @@ try {
         $psi.Environment['DOTNET_ROOT']=$dotnetRoot; $psi.Environment['DOTNET_ROOT_X64']=$dotnetRoot
         $psi.Environment['DOTNET_NOLOGO']='1'; $psi.Environment['DOTNET_CLI_TELEMETRY_OPTOUT']='1'
         $child=[Diagnostics.Process]::new(); $child.StartInfo=$psi
-        $childStarted=$child.Start(); $stdout=$child.StandardOutput.ReadToEndAsync(); $stderr=$child.StandardError.ReadToEndAsync()
+        $childStarted=$child.Start(); $child.StandardInput.Close(); $stdout=$child.StandardOutput.ReadToEndAsync(); $stderr=$child.StandardError.ReadToEndAsync()
         $exited=$child.WaitForExit(30000)
-        if (-not $exited) { $child.Kill(); $child.WaitForExit(); throw 'Owned isolated Host failed to exit disabled; test refused' }
+        if (-not $exited) { throw 'Owned isolated Host failed to exit disabled; test refused' }
         $out=$stdout.GetAwaiter().GetResult(); $err=$stderr.GetAwaiter().GetResult()
-        Assert-True ($child.ExitCode -eq 0 -and $out.Contains('[local-router] DISABLED: local_router.enabled=false; exiting safely.') -and [string]::IsNullOrEmpty($err)) 'WINDOWS published apphost exits 0 with DISABLED and no listener startup'
-        Assert-True (@(Get-ChildItem -LiteralPath $runHome -Recurse -File -Force).Count -eq 0) 'WINDOWS disabled release creates no user config/owner/runtime state'
-        Assert-True (@($psi.Environment.Keys | Where-Object { $_ -match '(?i)API_KEY|TOKEN|SECRET' }).Count -eq 0) 'WINDOWS child receives no Provider keys or client tokens'
-        Write-Host "HOST_RELEASE_WINDOWS_SMOKE exit=$($child.ExitCode) stdout=$($out.Trim()) isolated_home_empty=True"
+        $disabled='[local-router] DISABLED: local_router.enabled=false; exiting safely.'
+        $smokeOk=$child.ExitCode -eq 0 -and $out.TrimEnd([char[]]"`r`n").Equals($disabled) -and [string]::IsNullOrEmpty($err)
+        $homeEmpty=@(Get-ChildItem -LiteralPath $runHome -Recurse -File -Force).Count -eq 0
+        $noKeys=@($psi.Environment.Keys | Where-Object { $_ -match '(?i)API_KEY|TOKEN|SECRET' }).Count -eq 0
+        Assert-True $smokeOk 'WINDOWS published apphost exits 0 with DISABLED and no listener startup'
+        Assert-True $homeEmpty 'WINDOWS disabled release creates no user config/owner/runtime state'
+        Assert-True $noKeys 'WINDOWS child receives no Provider keys or client tokens'
+        if ($smokeOk -and $homeEmpty -and $noKeys) {
+            Write-Host "HOST_RELEASE_WINDOWS_SMOKE exit=$($child.ExitCode) stdout=$($out.Trim()) isolated_home_empty=$homeEmpty"
+        }
         # The existing DSR6 fake-secret/port regressions also run in the full
         # Windows .NET gate; exit/empty-state alone is not a packet trace.
     }
     else { Write-Host 'UNRUN Windows apphost startup/junction/native file-symlink; Linux performed actual win-x64 cross-publish/integrity checks only' }
-    $timer.Stop()
-    Write-Host "HOST_RELEASE_SUMMARY PASS=$passes FAIL=$($failures.Count) WindowsNative=$IsWindows elapsed_seconds=$([int]$timer.Elapsed.TotalSeconds) files=$($verified.manifest.file_count)"
-    if ($failures.Count) { exit 1 }
-    Write-Host 'Router Host release validation PASSED'
 }
+catch { $primaryError = $_ }
 finally {
-    if ($child) { if ($childStarted -and -not $child.HasExited) { $child.Kill(); $child.WaitForExit() }; $child.Dispose() }
-    foreach ($link in $links) { if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link -Force } }
-    # Cleanup only the generated test sandbox. Production builder retains its
-    # independent build_work/staging and never deletes an output directory.
-    Remove-Item -LiteralPath $temp -Recurse -Force
+    if ($child) {
+        try {
+            if ($childStarted -and !$child.HasExited) {
+                $child.Kill()
+                if (!$child.WaitForExit(10000)) { throw 'host_exit_timeout' }
+            }
+        } catch { $cleanupErrors.Add($_) }
+        try { $child.Dispose() } catch { $cleanupErrors.Add($_) }
+    }
+    try {
+        foreach ($link in $links) { if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link -Force } }
+        # Cleanup only the generated test sandbox. Production builder retains its
+        # independent build_work/staging and never deletes an output directory.
+        Remove-Item -LiteralPath $temp -Recurse -Force
+        if (Test-Path -LiteralPath $temp) { throw 'fixture_remains' }
+    } catch { $cleanupErrors.Add($_) }
 }
+if ($primaryError) { Write-ValidatorError $primaryError validation }
+foreach ($issue in $cleanupErrors) { Write-ValidatorError $issue cleanup }
+if ($primaryError -or $cleanupErrors.Count) { exit 1 }
+$timer.Stop()
+Write-Host "HOST_RELEASE_SUMMARY PASS=$passes FAIL=$($failures.Count) WindowsNative=$IsWindows elapsed_seconds=$([int]$timer.Elapsed.TotalSeconds) files=$($verified.manifest.file_count)"
+if ($failures.Count) { exit 1 }
+Write-Host 'Router Host release validation PASSED cleanup=ok'

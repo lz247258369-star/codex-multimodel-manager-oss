@@ -315,43 +315,37 @@ if (Test-Path -LiteralPath $ownershipValidator -PathType Leaf) {
 }
 else { Add-Fail "Missing required path: tests/validate-router-install-ownership.ps1" }
 
-# PR8 uses its real isolated executor tests in the existing Windows gate.
-$uninstallValidator = Join-Path $RepositoryRoot "tests/validate-router-safe-uninstall.ps1"
-if (Test-Path -LiteralPath $uninstallValidator -PathType Leaf) {
-    $previousPreference = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        $uninstallOutput = & (Get-Process -Id $PID).Path -NoLogo -NoProfile -File $uninstallValidator -RepositoryRoot $RepositoryRoot 2>&1
-        $uninstallExit = $LASTEXITCODE
+# PR8/PR9 run independently. Only publish validated, path-free diagnostics,
+# including FIX1's real filesystem evidence and the Windows apphost smoke.
+$validatorGate = Join-Path $RepositoryRoot 'tests/validator-gate/ValidatorGate.psm1'
+function Get-ValidatorFailureCode($Failure) {
+    $code = $Failure.Exception.Message
+    if ($code -cmatch '\A[a-z][a-z0-9_]{1,48}(_(SU|HR)[0-9]{2})?\z' -or
+        $code -cmatch '\Achild_exit_-?[0-9]+_(validation|cleanup)_(exception|symlink_privilege)_line_[0-9]+_win32_(unknown|-?[0-9]+)\z') {
+        return $code
     }
-    finally { $ErrorActionPreference = $previousPreference }
-    # Keep FIX1's real filesystem evidence visible in successful Windows CI too.
-    foreach ($line in $uninstallOutput) {
-        if ([string]$line -match '^ROOT_MOVE_(STATE|EXCEPTION|OUTCOME) ') { Write-Host ([string]$line) }
-    }
-    if ($uninstallExit -eq 0) { Add-Pass "Router safe uninstall validation passed" }
-    else { Add-Fail "Router safe uninstall validation failed (exit $uninstallExit)"; Write-Host ($uninstallOutput | Out-String) }
+    return 'validator_unavailable'
 }
-else { Add-Fail "Missing required path: tests/validate-router-safe-uninstall.ps1" }
+try {
+    Import-Module $validatorGate -ErrorAction Stop
+    Write-Host (Invoke-ValidatorGateRegression -RepositoryRoot $RepositoryRoot)
+    Add-Pass "Router validator gate regression passed"
+}
+catch { Add-Fail "Router validator gate regression failed: $(Get-ValidatorFailureCode $_)" }
 
-# PR9 cross-publishes from a clean temporary clone; on Windows it also starts
-# ONLY the verified published apphost in an empty, sanitized temporary home.
-$hostReleaseValidator = Join-Path $RepositoryRoot "tests/validate-router-host-release.ps1"
-if (Test-Path -LiteralPath $hostReleaseValidator -PathType Leaf) {
-    $previousPreference = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        $hostReleaseOutput = & (Get-Process -Id $PID).Path -NoLogo -NoProfile -File $hostReleaseValidator -RepositoryRoot $RepositoryRoot 2>&1
-        $hostReleaseExit = $LASTEXITCODE
-    }
-    finally { $ErrorActionPreference = $previousPreference }
-    foreach ($line in $hostReleaseOutput) {
-        if ([string]$line -match '^HOST_RELEASE_(SUMMARY|WINDOWS_SMOKE) ') { Write-Host ([string]$line) }
-    }
-    if ($hostReleaseExit -eq 0) { Add-Pass "Router Host release validation passed" }
-    else { Add-Fail "Router Host release validation failed (exit $hostReleaseExit)"; Write-Host ($hostReleaseOutput | Out-String) }
+try {
+    Import-Module $validatorGate -ErrorAction Stop
+    Invoke-RouterValidator -Kind safe-uninstall -RepositoryRoot $RepositoryRoot | ForEach-Object { Write-Host $_ }
+    Add-Pass "Router safe uninstall validation passed"
 }
-else { Add-Fail "Missing required path: tests/validate-router-host-release.ps1" }
+catch { Add-Fail "Router safe uninstall validation failed: $(Get-ValidatorFailureCode $_)" }
+
+try {
+    Import-Module $validatorGate -ErrorAction Stop
+    Invoke-RouterValidator -Kind host-release -RepositoryRoot $RepositoryRoot | ForEach-Object { Write-Host $_ }
+    Add-Pass "Router Host release validation passed"
+}
+catch { Add-Fail "Router Host release validation failed: $(Get-ValidatorFailureCode $_)" }
 
 # LR15-COMPOSITION composes real PR6/PR9 artifacts (one real Host publish) and
 # exercises PR7 ownership plus PR8 fail-closed behaviour in isolated roots.

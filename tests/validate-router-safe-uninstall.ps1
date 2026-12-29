@@ -4,6 +4,10 @@ param([string]$RepositoryRoot = (Get-Location).Path)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $RepositoryRoot = (Resolve-Path -LiteralPath $RepositoryRoot).Path
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+Import-Module (Join-Path $RepositoryRoot 'tests/validator-gate/ValidatorGate.psm1')
+$primaryError = $null
+$cleanupErrors = [Collections.Generic.List[Management.Automation.ErrorRecord]]::new()
 $modulePath = Join-Path $RepositoryRoot 'installer/scripts/router-install-ownership.psm1'
 if (-not ('Pr8FakeGuard' -as [type])) {
     $fakeSource = @'
@@ -110,7 +114,7 @@ try {
         & git -C $source @gitArgs
         if ($LASTEXITCODE) { throw 'Fixture git failed' }
     }
-    & $hostPath -NoProfile -File (Join-Path $RepositoryRoot 'installer/scripts/build-release-package.ps1') -SourceRoot $source -OutputRoot $output -Version '3.8.0' -EntryPoints 'installer/setup.ps1' | Out-Null
+    & $hostPath -NoLogo -NoProfile -NonInteractive -OutputFormat Text -File (Join-Path $RepositoryRoot 'installer/scripts/build-release-package.ps1') -SourceRoot $source -OutputRoot $output -Version '3.8.0' -EntryPoints 'installer/setup.ps1' | Out-Null
     if ($LASTEXITCODE) { throw 'Fixture PR6 package failed' }
     $package = (Get-ChildItem -LiteralPath $output -Directory | Select-Object -First 1).FullName
     $release = Get-Content -Raw -LiteralPath (Join-Path $package 'release-manifest.json') | ConvertFrom-Json
@@ -188,7 +192,7 @@ try {
         Remove-Item -LiteralPath $hardlink
         $locked = [IO.FileStream]::new($payload, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
         try { Assert-Refused { Uninstall-RouterOwnedPackage @case -Execute -Confirm:$false -LifecycleGuard ([Pr8FakeGuard]::new()) } 'Windows competing exclusive handle refuses deletion' }
-        finally { $locked.Dispose() }
+        finally { try { $locked.Dispose() } catch { $cleanupErrors.Add($_) } }
     }
     else { Write-Host 'UNRUN Windows file-symlink/hardlink/exclusive-handle semantics; Linux backend is FAKE' }
 
@@ -211,11 +215,11 @@ try {
         & $module { param($after) $script:Pr8FailAt = 2; $script:Pr8FailAfterDelete = $after } $afterDelete
         Assert-Refused { Uninstall-RouterOwnedPackage @partial -Execute -Confirm:$false -LifecycleGuard ([Pr8FakeGuard]::new()) } "Mid-delete failure (after=$afterDelete) stops without force"
         $sha = [string]$script:FailureData['progress_sha256']
-        Assert-True ($sha -match '^[0-9a-f]{64}$' -and (Test-Path -LiteralPath (Join-Path $partial.InstallRoot 'router-install-ownership.json'))) 'Partial failure retains manifest and trusted recovery receipt'
-        Assert-Refused { Uninstall-RouterOwnedPackage @partial -Execute -Confirm:$false -LifecycleGuard ([Pr8FakeGuard]::new()) } 'Partial retry cannot guess missing ownership'
+        Assert-True ($sha -match '^[0-9a-f]{64}$' -and (Test-Path -LiteralPath (Join-Path $partial.InstallRoot 'router-install-ownership.json'))) "Partial failure retains manifest and trusted recovery receipt (after=$afterDelete)"
+        Assert-Refused { Uninstall-RouterOwnedPackage @partial -Execute -Confirm:$false -LifecycleGuard ([Pr8FakeGuard]::new()) } "Partial retry cannot guess missing ownership (after=$afterDelete)"
         Configure-TestBackend
         $resumed = Uninstall-RouterOwnedPackage @partial -Execute -Confirm:$false -LifecycleGuard ([Pr8FakeGuard]::new()) -ExpectedProgressSha256 $sha
-        Assert-True ($resumed.status -eq 'Completed') 'Pending delete recovers with original identities and trusted digest'
+        Assert-True ($resumed.status -eq 'Completed') "Pending delete recovers with original identities and trusted digest (after=$afterDelete)"
     }
 
     $partial = New-InstallCase
@@ -276,30 +280,43 @@ try {
     $savedRoot = Join-Path $temp 'saved-install-root'
     $module = Get-Module router-install-ownership
     & $module {
-        param($r, $s, $o, $k)
+        param($r, $s, $o, $k, $issues)
         $script:Pr8SwapRoot = $r; $script:Pr8SavedRoot = $s; $script:Pr8Outside = $o; $script:Pr8LinkKind = $k
+        $script:Pr8Diagnostics = $issues
         $script:Pr8Mutation = {
             param($p)
             function Write-RootMoveState($phase) {
                 foreach ($directory in @($script:Pr8SwapRoot, $script:Pr8SavedRoot)) {
                     $exists = Test-Path -LiteralPath $directory
                     $linked = $exists -and ((Get-Item -LiteralPath $directory -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)
-                    $files = if ($exists -and -not $linked) { @((Get-ChildItem -LiteralPath $directory -Recurse -File -Force).FullName) } else { @() }
-                    Write-Host ("ROOT_MOVE_STATE $phase " + ([pscustomobject]@{ root = $directory; exists = $exists; linked = [bool]$linked; files = $files } | ConvertTo-Json -Compress))
+                    $role = if ($directory -ceq $script:Pr8SwapRoot) { 'original' } else { 'saved' }
+                    [string[]]$files = @(
+                        if ($exists -and -not $linked) {
+                            Get-ChildItem -LiteralPath $directory -Recurse -File -Force | ForEach-Object {
+                                [IO.Path]::GetRelativePath($directory, $_.FullName).Replace('\','/')
+                            }
+                        }
+                    )
+                    [Array]::Sort($files, [StringComparer]::Ordinal)
+                    Write-Host "ROOT_MOVE_STATE $phase root=$role exists=$exists linked=$linked files=$($files -join ',')"
                 }
             }
-            Write-RootMoveState 'before'
+            try { Write-RootMoveState 'before' } catch { $script:Pr8Diagnostics.Add($_); throw }
+            $operation = 'move'
             try {
                 Move-Item -LiteralPath $script:Pr8SwapRoot -Destination $script:Pr8SavedRoot -ErrorAction Stop
+                $operation = 'link'
                 $null = New-Item -ItemType $script:Pr8LinkKind -Path $script:Pr8SwapRoot -Target $script:Pr8Outside
             }
             catch {
-                Write-Host "ROOT_MOVE_EXCEPTION $($_.FullyQualifiedErrorId); $($_.Exception.GetType().FullName); HResult=$($_.Exception.HResult); $($_.Exception.Message)"
+                Write-Host "ROOT_MOVE_EXCEPTION operation=$operation type=$($_.Exception.GetType().FullName) hresult=$($_.Exception.HResult)"
                 throw
             }
-            finally { Write-RootMoveState 'after' }
+            finally {
+                try { Write-RootMoveState 'after' } catch { $script:Pr8Diagnostics.Add($_) }
+            }
         }
-    } $swapped.InstallRoot $savedRoot $outside $kind
+    } $swapped.InstallRoot $savedRoot $outside $kind $cleanupErrors
     Assert-Refused { Uninstall-RouterOwnedPackage @swapped -Execute -Confirm:$false -LifecycleGuard ([Pr8FakeGuard]::new()) } 'Root exchanged for junction/link after planning is refused'
     Assert-True ((Get-Content -LiteralPath (Join-Path $outside 'sentinel.txt') -Raw).Trim() -eq 'outside sentinel') 'Root replacement attack preserves outside bytes'
     $rootExists = Test-Path -LiteralPath $swapped.InstallRoot
@@ -338,13 +355,19 @@ try {
     Copy-Item -LiteralPath $package -Destination $nestedPackage -Recurse
     $nested.PackageRoot = $nestedPackage
     Assert-Refused { Uninstall-RouterOwnedPackage @nested -Execute -Confirm:$false -LifecycleGuard ([Pr8FakeGuard]::new()) } 'Package inside uninstall tree refused to preserve recovery source'
-
-    Write-Host "Safe uninstall summary: PASS=$passes FAIL=$($failures.Count) WindowsNative=$IsWindows"
-    if ($failures.Count) { exit 1 }
-    Write-Host 'Router safe uninstall validation PASSED'
 }
+catch { $primaryError = $_ }
 finally {
-    foreach ($link in $links) { if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link -Force } }
-    Remove-Item -LiteralPath $temp -Recurse -Force
-    Remove-Module router-install-ownership -ErrorAction SilentlyContinue
+    try {
+        foreach ($link in $links) { if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link -Force } }
+        Remove-Item -LiteralPath $temp -Recurse -Force
+        if (Test-Path -LiteralPath $temp) { throw 'fixture_remains' }
+    } catch { $cleanupErrors.Add($_) }
+    try { Remove-Module router-install-ownership -ErrorAction Stop } catch { $cleanupErrors.Add($_) }
 }
+if ($primaryError) { Write-ValidatorError $primaryError validation }
+foreach ($issue in $cleanupErrors) { Write-ValidatorError $issue cleanup }
+if ($primaryError -or $cleanupErrors.Count) { exit 1 }
+Write-Host "Safe uninstall summary: PASS=$passes FAIL=$($failures.Count) WindowsNative=$IsWindows"
+if ($failures.Count) { exit 1 }
+Write-Host 'Router safe uninstall validation PASSED cleanup=ok'

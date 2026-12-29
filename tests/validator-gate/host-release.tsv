@@ -1,0 +1,44 @@
+id	platform	assertion
+HR01	all	Actual committed Host builds and verifies as independent artifact
+HR02	all	Build leaves original source and portable locks unchanged
+HR03	all	Entry, managed runtime dependencies and default configuration are shipped
+HR04	all	No user credentials/state, source, test assemblies or build caches in release
+HR05	all	Cross-built Windows entry has PE signature
+HR06	all	Wrong external manifest SHA refused
+HR07	all	Wrong external package SHA refused
+HR08	all	Wrong expected version refused
+HR09	all	Wrong expected RID refused
+HR10	all	Wrong expected source commit refused
+HR11	all	Existing release target is never overwritten
+HR12	all	Unknown existing target is never adopted
+HR13	all	Target refusal preserves unknown user bytes
+HR14	all	Non-HEAD source claim refused
+HR15	all	Dirty source cannot masquerade as commit output
+HR16	all	Tracked source edits cannot impersonate commit output
+HR17	all	Rejected builds preserve unknown output files
+HR18	all	Missing dependency refused
+HR19	all	Tampered binary refused
+HR20	all	Extra file refused
+HR21	all	Empty unknown/cache directory refused
+HR22	all	Manifest metadata tampering refused by external trust anchor
+HR23	all	Malformed traversal ledger refused despite test trust anchor
+HR24	all	Malformed ads ledger refused despite test trust anchor
+HR25	all	Malformed device ledger refused despite test trust anchor
+HR26	all	Malformed case ledger refused despite test trust anchor
+HR27	all	Malformed schema ledger refused despite test trust anchor
+HR28	all	Malformed rid ledger refused despite test trust anchor
+HR29	all	Malformed entry ledger refused despite test trust anchor
+HR30	all	Malformed count ledger refused despite test trust anchor
+HR31	all	Malformed prerequisite ledger refused despite test trust anchor
+HR32	all	Wrong binary architecture refused despite valid test hashes
+HR33	all	Wrong binary assembly-name refused despite valid test hashes
+HR34	all	Linked directory/junction refused
+HR35	all	Linked release root refused
+HR36	windows	Windows file symlink refused
+HR37	all	Link attacks leave outside user file unchanged
+HR38	all	Host component cannot bypass PR6/PR7 installation contract
+HR39	all	Host component cannot bypass PR8 ownership/lifecycle contract
+HR40	all	Independent CLI verification mode passes
+HR41	windows	WINDOWS published apphost exits 0 with DISABLED and no listener startup
+HR42	windows	WINDOWS disabled release creates no user config/owner/runtime state
+HR43	windows	WINDOWS child receives no Provider keys or client tokens
