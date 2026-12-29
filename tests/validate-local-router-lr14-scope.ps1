@@ -1620,6 +1620,28 @@ $script:RegisteredSlices = @(
             "tests/validate-router-upgrade-preflight.ps1" = "advice.detachedHead=false"
         }
     }
+    [pscustomobject]@{
+        Name      = "LR15-VALIDATOR-GATE-FIX01"
+        Base      = "490c72154a0e959cbd5297bd9d94aa7d27406511"
+        Tip       = "ab8475a8aac17acb0320c7bed2afca81bf84782a"
+        Artifacts = @(
+            "tests/validate-repo.ps1",
+            "tests/validate-router-host-release.ps1",
+            "tests/validate-router-safe-uninstall.ps1",
+            "tests/validate-router-validator-gate.ps1",
+            "tests/validator-gate/host-release.tsv",
+            "tests/validator-gate/safe-uninstall.tsv",
+            "tests/validator-gate/ValidatorGate.psm1")
+        Markers   = @{
+            "tests/validate-repo.ps1" = "Router validator gate regression passed"
+            "tests/validate-router-host-release.ps1" = "Router Host release validation PASSED cleanup=ok"
+            "tests/validate-router-safe-uninstall.ps1" = "Router safe uninstall validation PASSED cleanup=ok"
+            "tests/validate-router-validator-gate.ps1" = "primary-before-cleanup"
+            "tests/validator-gate/host-release.tsv" = "WINDOWS published apphost exits 0 with DISABLED and no listener startup"
+            "tests/validator-gate/safe-uninstall.tsv" = "FIX1 attack refusal preserves every original owned/user file at exact paths"
+            "tests/validator-gate/ValidatorGate.psm1" = "function Assert-ValidatorTranscript"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
