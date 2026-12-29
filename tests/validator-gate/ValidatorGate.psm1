@@ -41,6 +41,10 @@ function Read-RootMoveEvidence($Queue) {
         if ($Queue.Dequeue() -cnotmatch '\AROOT_MOVE_EXCEPTION operation=(move|link) type=System\.(IO\.[A-Za-z]+|UnauthorizedAccess|ComponentModel\.Win32|Management\.Automation\.[A-Za-z]+)Exception hresult=(-[1-9][0-9]{0,9})\z' -or
             [long]$Matches[3] -lt [int]::MinValue) { throw 'root_exception' }
         $operation = $Matches[1]
+        $typeName = "System.$($Matches[2])Exception"
+        $type = $typeName -as [type]
+        if (!$type -or !$type.FullName.Equals($typeName) -or $type.IsAbstract -or
+            ![Exception].IsAssignableFrom($type)) { throw 'root_exception' }
     }
     $after = @{}
     $observed = [Collections.Generic.List[string]]::new()
@@ -50,23 +54,36 @@ function Read-RootMoveEvidence($Queue) {
         }
         $exists = $Matches[1] -ceq 'True'; $linked = $Matches[2] -ceq 'True'; $names = $Matches[3]
         if (($linked -and (!$exists -or $role -eq 'saved')) -or ($names -and (!$exists -or $linked))) { throw 'root_state' }
-        if ($names) { $observed.AddRange($names.Split(',')) }
-        $after[$role] = @{ Exists=$exists; Linked=$linked }
+        if ($names) {
+            # Write-RootMoveState emits each plain directory in ordinal order.
+            $items = $names.Split(',')
+            [Array]::Sort($items, [StringComparer]::Ordinal)
+            if (!$names.Equals(($items -join ','))) { throw 'root_files' }
+            $observed.AddRange($items)
+        }
+        $after[$role] = @{ Exists=$exists; Linked=$linked; Files=$names }
     }
     $observed.Sort([StringComparer]::Ordinal)
     if (!$files.Equals(($observed -join ','))) { throw 'root_files' }
-    if ($after.original.Linked) {
-        if ($exception -or !$after.saved.Exists) { throw 'root_state' }
+    $original = $after.original; $saved = $after.saved
+    if ($original.Linked) {
+        if ($exception -or !$saved.Exists -or !$saved.Files.Equals($files)) { throw 'root_state' }
         return 'complete'
     }
     if (!$exception) { throw 'root_exception_missing' }
-    if (!$after.saved.Exists) {
-        if ($operation -ne 'move') { throw 'root_state' }
+    if ($operation -ceq 'move') {
+        if (!$original.Exists) { throw 'root_state' }
+        # A failed Move-Item can leave either directory empty. The fixture
+        # guarantees one copy of each file, not a particular partition.
+        if ($saved.Exists) { return 'partial' }
+        if (!$original.Files.Equals($files)) { throw 'root_distribution' }
         return 'refused'
     }
-    if ($after.original.Exists) { return 'partial' }
-    # The move succeeded but creating the replacement link failed.
-    if ($operation -ne 'link') { throw 'root_state' }
+    # 'link' is assigned only AFTER Move-Item returns successfully. All six
+    # files must already be in saved. A plain empty remnant of link creation
+    # is classified by the validator as partial, an absent root as complete.
+    if (!$saved.Exists -or $original.Files.Length -or !$saved.Files.Equals($files)) { throw 'root_distribution' }
+    if ($original.Exists) { return 'partial' }
     return 'complete'
 }
 
@@ -182,22 +199,84 @@ function Invoke-RouterValidator([ValidateSet('safe-uninstall','host-release')]$K
     }
 }
 
+# FIX02: the producer never supplies the oracle. These two reviewed tables
+# describe the 195 cases and the nine real child records, in emission order.
+function Get-RegressionContract([bool]$Windows) {
+    $cases = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot 'regression-cases.tsv'))
+    $children = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot 'regression-children.tsv'))
+    if ($cases.Count -ne 196 -or !$cases[0].Equals("id`texpected`treason") -or
+        $children.Count -ne 10 -or !$children[0].Equals("child`texit`tstdout_windows`tstderr_windows`tstdout_other`tstderr_other")) {
+        throw 'regression_manifest'
+    }
+    $ids = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $accepted = 0; $nextChild = 1
+    for ($i = 1; $i -lt $cases.Count; $i++) {
+        $fields = $cases[$i].Split("`t")
+        if ($fields.Count -ne 3) { throw 'regression_manifest' }
+        $id,$verdict,$reason = $fields
+        if ($id -cnotmatch '\A[A-Za-z0-9-]+\z' -or !$ids.Add($id)) { throw 'regression_manifest' }
+        if ($verdict.Equals('accept') -and $reason.Equals('-')) {
+            $accepted++; $reason = 'accept'
+        } elseif (!$verdict.Equals('reject') -or $reason -cnotmatch '\A[a-z][A-Za-z0-9_-]*\z' -or $reason -eq 'accept') {
+            throw 'regression_manifest'
+        }
+        $child = $null
+        # process-timeout has no completed child. Its required case is still checked.
+        if ($id.StartsWith('process-', [StringComparison]::Ordinal) -and !$id.Equals('process-timeout')) {
+            if ($nextChild -ge $children.Count) { throw 'child_manifest' }
+            $rule = $children[$nextChild].Split("`t")
+            $nextChild++
+            if ($rule.Count -ne 6 -or !$id.Equals("process-$($rule[0])") -or $rule[1] -cnotmatch '\A[01]\z' -or
+                ($rule[2..5] -cnotmatch '\A(0|[1-9][0-9]{0,9}|positive)\z').Count) { throw 'child_manifest' }
+            # Host fixture text uses LF on both platforms (2695/2438 chars).
+            # The two XML WriteLine calls use system newlines (50/48 chars).
+            $index = if ($Windows) { 2 } else { 4 }
+            $child = @{ Label=$rule[0]; Exit=$rule[1]; Out=$rule[$index]; Err=$rule[$index+1] }
+        }
+        [pscustomobject]@{ Id=$id; Reason=$reason; Child=$child }
+    }
+    if ($accepted -ne 12 -or $nextChild -ne $children.Count) { throw 'regression_manifest' }
+}
+
+function Assert-RegressionChild([string]$Line, $Rule) {
+    if ($Line -cnotmatch '\ACHILD ([a-z-]+) exit=([01]) stdout_chars=(0|[1-9][0-9]{0,9}) stderr_chars=(0|[1-9][0-9]{0,9})\z') {
+        throw 'regression_child_record'
+    }
+    if (!$Rule.Label.Equals($Matches[1])) { throw 'regression_child_identity' }
+    if (!$Rule.Exit.Equals($Matches[2])) { throw 'regression_child_exit' }
+    if (!$Rule.Out.Equals($Matches[3])) { throw 'regression_child_stdout' }
+    # Only the localized exception report has variable length.
+    if ($Rule.Err.Equals('positive')) {
+        if ([long]$Matches[4] -lt 1 -or [long]$Matches[4] -gt [int]::MaxValue) { throw 'regression_child_stderr' }
+    } elseif (!$Rule.Err.Equals($Matches[4])) { throw 'regression_child_stderr' }
+}
+
+function Assert-ValidatorGateTranscript($ExitCode, $Stdout, $Stderr, [bool]$Windows) {
+    if ($ExitCode -isnot [int] -or $ExitCode -ne 0 -or $Stderr -isnot [string] -or $Stderr.Length) { throw 'regression_process' }
+    if ($Stdout -isnot [string] -or !$Stdout.EndsWith("`n", [StringComparison]::Ordinal)) { throw 'regression_incomplete' }
+    $rows = $Stdout.Replace("`r`n","`n").Split("`n")
+    $position = 0
+    foreach ($case in Get-RegressionContract $Windows) {
+        $prefix = "PASS  $($case.Id)`t"
+        if ($position -ge $rows.Count -or !$rows[$position].StartsWith($prefix,[StringComparison]::Ordinal)) { throw 'regression_identity' }
+        if (!$rows[$position].Equals("$prefix$($case.Reason)`t$($case.Reason)")) { throw 'regression_reason' }
+        $position++
+        if ($case.Child) {
+            if ($position -ge $rows.Count) { throw 'regression_child_record' }
+            Assert-RegressionChild $rows[$position] $case.Child
+            $position++
+        }
+    }
+    if ($rows.Count -ne ($position + 2) -or $rows[-1].Length -or
+        !$rows[$position].Equals('VALIDATOR_GATE_REGRESSION total=195 rejected=183 accepted=12 failures=0')) { throw 'regression_incomplete' }
+    return $rows[$position]
+}
+
 function Invoke-ValidatorGateRegression([string]$RepositoryRoot, [ref]$Capture) {
     $root = (Resolve-Path -LiteralPath $RepositoryRoot).Path
     $result = Invoke-ValidatorChild $root (Join-Path $root 'tests/validate-router-validator-gate.ps1') 300000
     if ($Capture) { $Capture.Value = $result }
-    if ($result.ExitCode -isnot [int] -or $result.ExitCode -ne 0 -or $result.Stderr.Length) { throw 'regression_process' }
-    $rows = $result.Stdout.Replace("`r`n","`n").Split("`n")
-    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    $accepted = 0
-    foreach ($row in $rows[0..($rows.Count-3)]) {
-        if ($row -cmatch '\ACHILD [a-z-]+ exit=[01] stdout_chars=[0-9]+ stderr_chars=[0-9]+\z') { continue }
-        if ($row -cnotmatch '\APASS  ([a-zA-Z0-9-]+)\t([a-zA-Z0-9_-]+)\t\2\z' -or !$seen.Add($Matches[1])) { throw 'regression_row' }
-        if ($Matches[2] -ceq 'accept') { $accepted++ }
-    }
-    if ($seen.Count -ne 195 -or $accepted -ne 12 -or $rows[-1].Length -or
-        !$rows[-2].Equals('VALIDATOR_GATE_REGRESSION total=195 rejected=183 accepted=12 failures=0')) { throw 'regression_incomplete' }
-    return $rows[-2]
+    Assert-ValidatorGateTranscript $result.ExitCode $result.Stdout $result.Stderr $IsWindows
 }
 
 Export-ModuleMember -Function Invoke-RouterValidator,Invoke-ValidatorGateRegression,Write-ValidatorError

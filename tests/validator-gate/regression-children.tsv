@@ -1,0 +1,10 @@
+child	exit	stdout_windows	stderr_windows	stdout_other	stderr_other
+valid	0	2695	0	2438	0
+early-zero	0	0	0	0	0
+exit-one	1	2695	0	2438	0
+throw	1	0	positive	0	positive
+stop	1	0	positive	0	positive
+finally	1	2695	positive	2438	positive
+xml	0	2695	50	2438	48
+unknown-stderr	0	2695	7	2438	7
+large-streams	0	131072	131072	131072	131072
