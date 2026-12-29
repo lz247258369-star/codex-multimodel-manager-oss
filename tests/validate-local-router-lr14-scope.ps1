@@ -1642,6 +1642,22 @@ $script:RegisteredSlices = @(
             "tests/validator-gate/ValidatorGate.psm1" = "function Assert-ValidatorTranscript"
         }
     }
+    [pscustomobject]@{
+        Name      = "LR15-VALIDATOR-GATE-FIX02"
+        Base      = "bdc5885f83f10b6e4a6c84a1bb22f0e47c12f06b"
+        Tip       = "a4ace56c9e78fac7f498696edfdcb730eccb16eb"
+        Artifacts = @(
+            "tests/validator-gate/regression-cases.tsv",
+            "tests/validator-gate/regression-children.tsv",
+            "tests/validator-gate/Test-ValidatorGateIntegrity.ps1",
+            "tests/validator-gate/ValidatorGate.psm1")
+        Markers   = @{
+            "tests/validator-gate/regression-cases.tsv" = "safe-uninstall-omit-SU21"
+            "tests/validator-gate/regression-children.tsv" = "unknown-stderr"
+            "tests/validator-gate/Test-ValidatorGateIntegrity.ps1" = "Test-Swap phase-only root_distribution"
+            "tests/validator-gate/ValidatorGate.psm1" = "function Assert-ValidatorGateTranscript"
+        }
+    }
 )
 
 $lr14SliceCommits = if ($script:OssGenesisMode) { @() } elseif ($script:SliceIdentityKnown) { @(Get-GitLines @("rev-list", "$($script:Lr14SliceBase)..$($script:Lr14SliceCommit)")) } else { @() }
