@@ -1,0 +1,57 @@
+id	platform	assertion
+SU01	all	Default Dry Run deletes/writes nothing
+SU02	all	Execute plus WhatIf remains read-only
+SU03	all	No trustworthy lifecycle guard refuses execution
+SU04	all	Caller boolean/status object is not a lifecycle lease
+SU05	all	Lifecycle Running refuses execution
+SU06	all	Lifecycle Unknown refuses execution
+SU07	all	Denied executions leave original installation intact
+SU08	all	Wrong installation UUID refused
+SU09	all	Wrong package digest refused
+SU10	all	Ownership corrupt refused
+SU11	all	Ownership forged refused
+SU12	all	Ownership traversal refused
+SU13	all	Ownership ads refused
+SU14	all	Ownership case refused
+SU15	all	Ownership unknown-schema refused
+SU16	all	Missing manifest refuses inferred ownership
+SU17	all	Modified owned file refuses execution
+SU18	all	Linked unowned subtree blocks deletion
+SU19	all	Owned directory replaced by junction/link blocks deletion
+SU20	all	Link attacks preserve outside sentinel
+SU21	windows	Windows file symbolic link refuses deletion
+SU22	windows	Windows hard-linked owned file refused
+SU23	windows	Windows competing exclusive handle refuses deletion
+SU24	all	Normal authorized uninstall removes payload then manifest
+SU25	all	Unowned user file and directories preserved
+SU26	all	Stop lease held, repeatedly checked and released
+SU27	all	Repeated run without trusted progress digest refused
+SU28	all	Authenticated completed retry is idempotent
+SU29	all	Recreated deleted path is preserved and blocks repeat
+SU30	all	Repeat never deletes recreated user file
+SU31	all	Mid-delete failure (after=False) stops without force
+SU32	all	Partial failure retains manifest and trusted recovery receipt (after=False)
+SU33	all	Partial retry cannot guess missing ownership (after=False)
+SU34	all	Pending delete recovers with original identities and trusted digest (after=False)
+SU35	all	Mid-delete failure (after=True) stops without force
+SU36	all	Partial failure retains manifest and trusted recovery receipt (after=True)
+SU37	all	Partial retry cannot guess missing ownership (after=True)
+SU38	all	Pending delete recovers with original identities and trusted digest (after=True)
+SU39	all	Create partial state for corruption regression
+SU40	all	Changed/torn progress fails closed instead of forcing recovery
+SU41	all	Mutation after planning and before delete is rechecked
+SU42	all	Mutation abort preserves ownership record
+SU43	all	Same-content file substitution after snapshot is refused
+SU44	all	Replacement and saved original both survive refusal
+SU45	all	FIX1 refused recovery retains exact ownership/user bytes at original paths
+SU46	all	FIX1 complete recovery retains exact ownership/user bytes at original paths
+SU47	all	FIX1 partial recovery retains exact ownership/user bytes at original paths
+SU48	all	Root exchanged for junction/link after planning is refused
+SU49	all	Root replacement attack preserves outside bytes
+SU50	all	FIX1 original manifest survives once in a plain root before fixture recovery
+SU51	all	Root replacement or OS rename refusal retains original ownership
+SU52	all	FIX1 attack refusal preserves every original owned/user file at exact paths
+SU53	all	FIX1 recovery never nests the saved directory
+SU54	all	Lost stop lease aborts remaining deletes
+SU55	all	Host uncertainty never removes ownership early
+SU56	all	Package inside uninstall tree refused to preserve recovery source
